@@ -188,3 +188,59 @@ test("executeCli failure diagnostics preserve command and stage context", async 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("run daily dry-run previews the current invocation on both fresh and warm databases", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-dry-run-"));
+  const dbPath = join(workspace, "test.db");
+  const outputDir = join(workspace, "out");
+  const fixturePath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+
+  try {
+    const freshPreview = await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath, "--dry-run", "--debug"],
+      process.env
+    ) as { result: { extractions_generated: number; cards_generated: number; summary: unknown } };
+
+    await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath],
+      process.env
+    );
+
+    const warmPreview = await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath, "--dry-run", "--debug"],
+      process.env
+    ) as { result: { extractions_generated: number; cards_generated: number; summary: unknown } };
+
+    assert.equal(freshPreview.result.extractions_generated, 3);
+    assert.equal(freshPreview.result.cards_generated, 3);
+    assert.notEqual(freshPreview.result.summary, null);
+    const { generated_at: freshGeneratedAt, ...freshSummary } = freshPreview.result.summary as Record<string, unknown>;
+    const { generated_at: warmGeneratedAt, ...warmSummary } = warmPreview.result.summary as Record<string, unknown>;
+    assert.ok(freshGeneratedAt);
+    assert.ok(warmGeneratedAt);
+    assert.deepEqual(
+      { ...freshPreview.result, summary: freshSummary },
+      { ...warmPreview.result, summary: warmSummary }
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("early validation failures still emit structured debug context", async () => {
+  await assert.rejects(
+    async () => {
+      try {
+        await executeCli(["collect", "--date", "2026-04-03", "--limit", "nope", "--debug"], process.env);
+      } catch (error) {
+        const diagnostic = serializeCliError(error, ["collect", "--date", "2026-04-03", "--limit", "nope", "--debug"]);
+        assert.equal(diagnostic.debug.command, "collect");
+        assert.equal(diagnostic.debug.stage, "validation");
+        assert.equal(diagnostic.debug.date, "2026-04-03");
+        assert.match(String(diagnostic.debug.input_path ?? ""), /codex-export-2026-04-03\.json$/);
+        throw error;
+      }
+    },
+    (error) => error instanceof CliExecutionError
+  );
+});

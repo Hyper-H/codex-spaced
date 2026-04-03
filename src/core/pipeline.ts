@@ -94,6 +94,24 @@ export async function runDailyPipeline(
   };
 }
 
+export async function previewDailyPipeline(
+  source: ThreadSource,
+  options: Pick<DailyPipelineOptions, "date" | "limit">
+): Promise<DailyPipelineResult> {
+  assertValidDate(options.date);
+  const threads = await source.collectByDate(options.date, options.limit);
+  const extractions = threads.map((thread) => extractLearning(thread));
+  const summary = summarizeDay(options.date, extractions);
+  const cards = generateCards(extractions);
+
+  return {
+    threads,
+    extractions,
+    summary,
+    cards
+  };
+}
+
 export function buildReviewQueue(repo: RecallRepository, date: string): ReviewQueueResult {
   assertValidDate(date);
 

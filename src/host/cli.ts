@@ -3,6 +3,8 @@ import { createRuntime, defaultPaths } from "./runtime.js";
 import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewQueue, serializeSummary, serializeThread } from "./serializers.js";
 import { pathToFileURL } from "node:url";
 import { CliExecutionError, serializeCliError } from "./errors.js";
+import { previewDailyPipeline } from "../core/pipeline.js";
+import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
 
 interface ParsedArgs {
   positional: string[];
@@ -165,52 +167,74 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
   }
 
   const command = commandKey(parsed.positional);
-  assertKnownFlags(command, parsed.flags);
-
-  const date = requireStringFlag(parsed.flags, "date");
-  assertValidDate(date);
-
-  const paths = defaultPaths(date, parsed.flags);
-  const runtime = createRuntime(paths, env);
-  const app = runtime.app;
-  const pipelineOptions = buildPipelineOptions(date, parsed.flags);
   const debugEnabled = booleanFlag(parsed.flags, "debug");
-  const debugMeta = {
-    command,
-    date,
-    inputPath: paths.inputPath,
-    dbPath: paths.dbPath,
-    outputDir: paths.outputDir,
-    dryRun: pipelineOptions.dryRun,
-    force: pipelineOptions.force,
-    ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
-  };
-  let stage = command.split(" ")[0];
+  const dateCandidate = typeof parsed.flags.date === "string" ? String(parsed.flags.date) : undefined;
+  const previewPaths = defaultPaths(dateCandidate ?? "missing-date", parsed.flags);
+  let stage = "validation";
   const counts: Record<string, number> = {};
+  let runtime: ReturnType<typeof createRuntime> | null = null;
+  let debugMeta = {
+    command,
+    date: dateCandidate,
+    inputPath: previewPaths.inputPath,
+    dbPath: previewPaths.dbPath,
+    outputDir: previewPaths.outputDir,
+    dryRun: booleanFlag(parsed.flags, "dry-run"),
+    force: booleanFlag(parsed.flags, "force")
+  } as {
+    command: string;
+    date?: string;
+    inputPath: string;
+    dbPath: string;
+    outputDir: string;
+    dryRun: boolean;
+    force: boolean;
+    limit?: number;
+  };
 
   try {
+    assertKnownFlags(command, parsed.flags);
+    const date = requireStringFlag(parsed.flags, "date");
+    assertValidDate(date);
+    const paths = defaultPaths(date, parsed.flags);
+    const pipelineOptions = buildPipelineOptions(date, parsed.flags);
+    runtime = createRuntime(paths, env);
+    const app = runtime.app;
+    const resolvedDebugMeta = {
+      command,
+      date,
+      inputPath: paths.inputPath,
+      dbPath: paths.dbPath,
+      outputDir: paths.outputDir,
+      dryRun: pipelineOptions.dryRun,
+      force: pipelineOptions.force,
+      ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
+    };
     if (command === "collect") {
+      stage = "collect";
       const threads = await app.collect(pipelineOptions);
       counts.threads_collected = threads.length;
       return withDebug(threads.map(serializeThread), debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         ...counts
       });
     }
 
     if (command === "extract") {
+      stage = "extract";
       const extractions = await app.extract(pipelineOptions);
       counts.extractions_generated = extractions.length;
       return withDebug(extractions.map(serializeExtraction), debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         ...counts
       });
     }
 
     if (command === "summarize") {
+      stage = "summarize";
       const summary = await app.summarize(pipelineOptions);
       return withDebug(summary ? serializeSummary(summary) : null, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         summary_retained: summary !== null
       });
     }
@@ -220,7 +244,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const cards = await app.cards(pipelineOptions);
       counts.cards_generated = cards.length;
       return withDebug(cards.map(serializeCard), debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         ...counts
       });
     }
@@ -229,7 +253,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "review";
       const queue = serializeReviewQueue(app.reviewQueue(date));
       return withDebug(queue, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         due_cards_count: queue.due_cards.length
       });
     }
@@ -259,7 +283,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           recorded_at: entry.recordedAt
         }))
       }, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         review_history_count: result.history.length
       });
     }
@@ -281,13 +305,55 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           error: item.error ?? null
         }))
       }, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         sync_candidate_count: report.items.length,
         sync_status: report.status
       });
     }
 
     if (command === "run daily") {
+      if (pipelineOptions.dryRun) {
+        const preview = await previewDailyPipeline(new JsonThreadSource(paths.inputPath), {
+          date,
+          ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
+        });
+        return withDebug({
+          ...serializeDailyRun({
+            threadsCollected: preview.threads.length,
+            extractionsGenerated: preview.extractions.length,
+            cardsGenerated: preview.cards.length,
+            summary: preview.summary
+          }),
+          sync: {
+            status: "dry_run",
+            items: [
+              ...(preview.summary
+                ? [{
+                    entity_type: "daily_summary",
+                    entity_id: preview.summary.date,
+                    remote_id: null,
+                    result: null,
+                    error: null
+                  }]
+                : []),
+              ...preview.cards.map((card) => ({
+                entity_type: "card",
+                entity_id: card.cardId,
+                remote_id: null,
+                result: null,
+                error: null
+              }))
+            ]
+          }
+        }, debugEnabled, {
+          ...resolvedDebugMeta,
+          threads_collected: preview.threads.length,
+          extractions_generated: preview.extractions.length,
+          cards_generated: preview.cards.length,
+          sync_status: "dry_run"
+        });
+      }
+
       stage = "collect";
       const threads = await app.collect(pipelineOptions);
       counts.threads_collected = threads.length;
@@ -323,7 +389,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             }
           : null
       }, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         ...counts,
         sync_status: result.sync?.status ?? null
       });
@@ -333,7 +399,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "review";
       const queue = serializeReviewQueue(app.reviewQueue(date));
       return withDebug(queue, debugEnabled, {
-        ...debugMeta,
+        ...resolvedDebugMeta,
         due_cards_count: queue.due_cards.length
       });
     }
@@ -344,12 +410,12 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       error instanceof Error ? error.message : String(error),
       {
         ...debugMeta,
-        stage: typeof stage === "string" ? stage : "unknown",
+        stage,
         counts
       }
     );
   } finally {
-    runtime.close();
+    runtime?.close();
   }
 }
 
