@@ -20,31 +20,31 @@ test("NotionAdapter validates required schemas", async () => {
       if (String(url).includes("daily-db")) {
         return okJson({
           properties: {
-            Title: {},
-            Date: {},
-            Summary: {},
-            Topics: {},
-            "Key Learnings": {},
-            "Threads Count": {},
-            "Generated At": {}
+            Title: { type: "title" },
+            Date: { type: "date" },
+            Summary: { type: "rich_text" },
+            Topics: { type: "multi_select" },
+            "Key Learnings": { type: "rich_text" },
+            "Threads Count": { type: "number" },
+            "Generated At": { type: "date" }
           }
         });
       }
 
       return okJson({
         properties: {
-          Title: {},
-          Question: {},
-          Answer: {},
-          "Key Points": {},
-          Tags: {},
-          "Source Thread ID": {},
-          "Source Date": {},
-          "Review Stage": {},
-          "Last Reviewed At": {},
-          "Next Review At": {},
-          Difficulty: {},
-          Status: {}
+          Title: { type: "title" },
+          Question: { type: "rich_text" },
+          Answer: { type: "rich_text" },
+          "Key Points": { type: "rich_text" },
+          Tags: { type: "multi_select" },
+          "Source Thread ID": { type: "rich_text" },
+          "Source Date": { type: "date" },
+          "Review Stage": { type: "number" },
+          "Last Reviewed At": { type: "date" },
+          "Next Review At": { type: "date" },
+          Difficulty: { type: "select" },
+          Status: { type: "status" }
         }
       });
     }
@@ -65,24 +65,24 @@ test("NotionAdapter emits POST and PATCH request shapes", async () => {
       if (String(url).includes("/databases/")) {
         return okJson({
           properties: {
-            Title: {},
-            Date: {},
-            Summary: {},
-            Topics: {},
-            "Key Learnings": {},
-            "Threads Count": {},
-            "Generated At": {},
-            Question: {},
-            Answer: {},
-            "Key Points": {},
-            Tags: {},
-            "Source Thread ID": {},
-            "Source Date": {},
-            "Review Stage": {},
-            "Last Reviewed At": {},
-            "Next Review At": {},
-            Difficulty: {},
-            Status: {}
+            Title: { type: "title" },
+            Date: { type: "date" },
+            Summary: { type: "rich_text" },
+            Topics: { type: "multi_select" },
+            "Key Learnings": { type: "rich_text" },
+            "Threads Count": { type: "number" },
+            "Generated At": { type: "date" },
+            Question: { type: "rich_text" },
+            Answer: { type: "rich_text" },
+            "Key Points": { type: "rich_text" },
+            Tags: { type: "multi_select" },
+            "Source Thread ID": { type: "rich_text" },
+            "Source Date": { type: "date" },
+            "Review Stage": { type: "number" },
+            "Last Reviewed At": { type: "date" },
+            "Next Review At": { type: "date" },
+            Difficulty: { type: "select" },
+            Status: { type: "status" }
           }
         });
       }
@@ -134,4 +134,46 @@ test("NotionAdapter emits POST and PATCH request shapes", async () => {
   assert.ok(patchCall);
   assert.ok(String(patchCall.url).includes("/pages/page-123"));
   assert.match(String(patchCall.init?.body), /Question/);
+});
+
+test("NotionAdapter rejects incorrect property types during schema validation", async () => {
+  const adapter = new NotionAdapter({
+    apiKey: "test",
+    dailyDatabaseId: "daily-db",
+    cardsDatabaseId: "cards-db",
+    fetchImpl: async (url) => {
+      if (String(url).includes("daily-db")) {
+        return okJson({
+          properties: {
+            Title: { type: "rich_text" },
+            Date: { type: "date" },
+            Summary: { type: "rich_text" },
+            Topics: { type: "multi_select" },
+            "Key Learnings": { type: "rich_text" },
+            "Threads Count": { type: "number" },
+            "Generated At": { type: "date" }
+          }
+        });
+      }
+
+      return okJson({
+        properties: {
+          Title: { type: "title" },
+          Question: { type: "rich_text" },
+          Answer: { type: "rich_text" },
+          "Key Points": { type: "rich_text" },
+          Tags: { type: "multi_select" },
+          "Source Thread ID": { type: "rich_text" },
+          "Source Date": { type: "date" },
+          "Review Stage": { type: "number" },
+          "Last Reviewed At": { type: "date" },
+          "Next Review At": { type: "date" },
+          Difficulty: { type: "select" },
+          Status: { type: "status" }
+        }
+      });
+    }
+  });
+
+  await assert.rejects(() => adapter.validateSchemas(), /incorrect property types/);
 });

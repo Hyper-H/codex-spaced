@@ -2,7 +2,7 @@ import { Card, DailySummary } from "../../core/domain.js";
 import { NotionSyncAdapter, SyncResult } from "../../core/contracts.js";
 
 interface NotionDatabaseResponse {
-  properties?: Record<string, unknown>;
+  properties?: Record<string, { type?: string }>;
 }
 
 interface NotionPageResponse {
@@ -17,30 +17,30 @@ export interface NotionConfig {
   fetchImpl?: typeof fetch;
 }
 
-const DAILY_PROPERTIES = [
-  "Title",
-  "Date",
-  "Summary",
-  "Topics",
-  "Key Learnings",
-  "Threads Count",
-  "Generated At"
-];
+const DAILY_PROPERTIES = {
+  Title: "title",
+  Date: "date",
+  Summary: "rich_text",
+  Topics: "multi_select",
+  "Key Learnings": "rich_text",
+  "Threads Count": "number",
+  "Generated At": "date"
+} as const;
 
-const CARD_PROPERTIES = [
-  "Title",
-  "Question",
-  "Answer",
-  "Key Points",
-  "Tags",
-  "Source Thread ID",
-  "Source Date",
-  "Review Stage",
-  "Last Reviewed At",
-  "Next Review At",
-  "Difficulty",
-  "Status"
-];
+const CARD_PROPERTIES = {
+  Title: "title",
+  Question: "rich_text",
+  Answer: "rich_text",
+  "Key Points": "rich_text",
+  Tags: "multi_select",
+  "Source Thread ID": "rich_text",
+  "Source Date": "date",
+  "Review Stage": "number",
+  "Last Reviewed At": "date",
+  "Next Review At": "date",
+  Difficulty: "select",
+  Status: "status"
+} as const;
 
 function richText(content: string) {
   return [{ type: "text", text: { content: content.slice(0, 1900) } }];
@@ -105,12 +105,19 @@ export class NotionAdapter implements NotionSyncAdapter {
     return this.upsertPage(remoteId, body);
   }
 
-  private async validateDatabase(databaseId: string, requiredProperties: string[]): Promise<void> {
+  private async validateDatabase(databaseId: string, requiredProperties: Record<string, string>): Promise<void> {
     const response = await this.request<NotionDatabaseResponse>(`/databases/${databaseId}`, "GET");
     const properties = response.properties ?? {};
-    const missing = requiredProperties.filter((property) => !(property in properties));
+    const missing = Object.keys(requiredProperties).filter((property) => !(property in properties));
     if (missing.length > 0) {
       throw new Error(`Notion database ${databaseId} is missing properties: ${missing.join(", ")}`);
+    }
+
+    const wrongTypes = Object.entries(requiredProperties)
+      .filter(([property, expectedType]) => properties[property]?.type !== expectedType)
+      .map(([property, expectedType]) => `${property}=>${expectedType}`);
+    if (wrongTypes.length > 0) {
+      throw new Error(`Notion database ${databaseId} has incorrect property types: ${wrongTypes.join(", ")}`);
     }
   }
 

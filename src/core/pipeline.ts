@@ -112,12 +112,13 @@ export async function previewDailyPipeline(
   };
 }
 
-export function buildReviewQueue(repo: RecallRepository, date: string): ReviewQueueResult {
+export function buildReviewQueue(repo: RecallRepository, date: string, limit?: number): ReviewQueueResult {
   assertValidDate(date);
+  const cards = dueCards(repo.listDueCards(date), date);
 
   return {
     date,
-    dueCards: dueCards(repo.listDueCards(date), date),
+    dueCards: typeof limit === "number" ? cards.slice(0, limit) : cards,
     generatedAt: new Date().toISOString()
   };
 }

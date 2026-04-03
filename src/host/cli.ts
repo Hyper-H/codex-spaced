@@ -251,7 +251,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "review schedule") {
       stage = "review";
-      const queue = serializeReviewQueue(app.reviewQueue(date));
+      const queue = serializeReviewQueue(app.reviewQueue(date, pipelineOptions.limit));
       return withDebug(queue, debugEnabled, {
         ...resolvedDebugMeta,
         due_cards_count: queue.due_cards.length
@@ -397,7 +397,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "run review") {
       stage = "review";
-      const queue = serializeReviewQueue(app.reviewQueue(date));
+      const queue = serializeReviewQueue(app.reviewQueue(date, pipelineOptions.limit));
       return withDebug(queue, debugEnabled, {
         ...resolvedDebugMeta,
         due_cards_count: queue.due_cards.length

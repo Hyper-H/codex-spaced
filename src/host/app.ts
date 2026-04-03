@@ -32,8 +32,8 @@ export class RecallApp {
     return generateReviewCards(this.repo, this.writer, options);
   }
 
-  reviewQueue(date: string) {
-    return buildReviewQueue(this.repo, date);
+  reviewQueue(date: string, limit?: number) {
+    return buildReviewQueue(this.repo, date, limit);
   }
 
   async runDaily(options: DailyPipelineOptions) {
@@ -96,7 +96,23 @@ export class RecallApp {
     const results: SyncReport["items"] = [];
     let failed = false;
 
-    await this.notionSync.validateSchemas();
+    try {
+      await this.notionSync.validateSchemas();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const candidate of items) {
+        this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
+        results.push({ ...candidate, result: "failed", error: message });
+      }
+      await this.writer.write("sync", `${date}.json`, {
+        status: "failed",
+        items: results
+      });
+      return {
+        status: "failed",
+        items: results
+      };
+    }
 
     for (const candidate of items) {
       try {

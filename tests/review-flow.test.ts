@@ -46,3 +46,27 @@ test("gradeReview only grades due cards and persists review history", async () =
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("review queues respect the requested limit", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-limit-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null);
+
+  try {
+    await app.runDaily({
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const queue = app.reviewQueue("2026-04-04", 2);
+    assert.equal(queue.dueCards.length, 2);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

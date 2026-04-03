@@ -38,6 +38,12 @@ class FailingSyncAdapter extends SuccessfulSyncAdapter {
   }
 }
 
+class SchemaFailingSyncAdapter extends SuccessfulSyncAdapter {
+  override async validateSchemas(): Promise<void> {
+    throw new Error("schema invalid");
+  }
+}
+
 test("sync marks success with remote ids", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-"));
   const dbPath = join(workspace, "cache", "test.db");
@@ -160,6 +166,35 @@ test("pending sync rows remain candidates after the mutation date", async () => 
 
     const laterCandidates = repo.listSyncCandidates("2026-04-05");
     assert.ok(laterCandidates.some((candidate) => candidate.entityType === "card" && candidate.entityId === cardId));
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("schema validation failures mark pending sync rows as failed", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-schema-fail-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const app = new RecallApp(source, repo, writer, new SchemaFailingSyncAdapter());
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "failed");
+    const summaryState = repo.getSyncState("daily_summary", "2026-04-03");
+    assert.equal(summaryState?.status, "failed");
+    assert.equal(summaryState?.retryCount, 1);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
