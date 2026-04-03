@@ -68,6 +68,35 @@ test("executeCli accepts parseable non-ISO timestamps", async () => {
   }
 });
 
+test("executeCli preserves the export local date near midnight", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-midnight-"));
+  const fixturePath = join(workspace, "midnight.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "midnight",
+          title: "Midnight thread",
+          createdAt: "2026-04-03T00:15:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    const result = await executeCli(
+      ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--dry-run"],
+      process.env
+    ) as Array<{ thread_id: string }>;
+    assert.equal(result.length, 1);
+    assert.equal(result[0]?.thread_id, "midnight");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli rejects malformed top-level thread fields", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-top-"));
   const fixturePath = join(workspace, "bad-top-level.json");

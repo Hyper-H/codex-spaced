@@ -85,6 +85,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       entity_id TEXT NOT NULL,
       status TEXT NOT NULL,
       remote_id TEXT,
+      mutation_date TEXT,
       retry_count INTEGER NOT NULL DEFAULT 0,
       last_attempt_at TEXT,
       last_success_at TEXT,
@@ -96,6 +97,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
   addColumnIfMissing(database, "cards", "canonical_key", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, "sync_state", "remote_id", "TEXT");
+  addColumnIfMissing(database, "sync_state", "mutation_date", "TEXT");
   addColumnIfMissing(database, "sync_state", "retry_count", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(database, "sync_state", "last_attempt_at", "TEXT");
   addColumnIfMissing(database, "sync_state", "last_success_at", "TEXT");

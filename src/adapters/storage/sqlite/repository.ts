@@ -143,7 +143,7 @@ export class SqliteRepository implements RecallRepository {
         generated_at = excluded.generated_at
     `);
     statement.run(summary.date, summary.title, toJson(summary), summary.generatedAt);
-    this.markSyncPending("daily_summary", summary.date);
+    this.markSyncPending("daily_summary", summary.date, summary.date);
   }
 
   getDailySummary(date: string): DailySummary | null {
@@ -222,7 +222,7 @@ export class SqliteRepository implements RecallRepository {
             card.sourceThreadId,
             card.canonicalKey
           );
-          this.markSyncPending("card", String(existing.card_id));
+          this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
         }
       } else {
         const existingById = this.getCardById(card.cardId);
@@ -256,7 +256,7 @@ export class SqliteRepository implements RecallRepository {
           card.status,
           nowIso()
         );
-        this.markSyncPending("card", card.cardId);
+        this.markSyncPending("card", card.cardId, card.firstLearnedAt);
       }
       written += 1;
     }
@@ -325,7 +325,7 @@ export class SqliteRepository implements RecallRepository {
       entry.recordedAt
     );
     updateCard.run(entry.nextStage, entry.nextReviewAt, entry.grade, entry.reviewedOn, entry.cardId);
-    this.markSyncPending("card", entry.cardId);
+    this.markSyncPending("card", entry.cardId, entry.reviewedOn);
   }
 
   listReviewHistory(cardId: string): ReviewHistoryEntry[] {
@@ -351,7 +351,7 @@ export class SqliteRepository implements RecallRepository {
 
   listSyncCandidates(date: string): SyncCandidate[] {
     const syncRows = this.db.prepare(`
-      SELECT entity_type, entity_id, status, remote_id
+      SELECT entity_type, entity_id, status, remote_id, mutation_date
       FROM sync_state
       WHERE status IN ('pending', 'failed')
     `).all();
@@ -361,10 +361,11 @@ export class SqliteRepository implements RecallRepository {
       const entityType = String(row.entity_type) as SyncCandidate["entityType"];
       const entityId = String(row.entity_id);
       const remoteId = row.remote_id ? String(row.remote_id) : null;
+      const mutationDate = row.mutation_date ? String(row.mutation_date) : null;
 
       if (entityType === "daily_summary") {
         const summary = this.getDailySummary(entityId);
-        if (summary && summary.date <= date) {
+        if (summary && (mutationDate ?? summary.date) <= date) {
           candidates.push({
             entityType,
             entityId,
@@ -377,7 +378,7 @@ export class SqliteRepository implements RecallRepository {
 
       const card = this.getCardById(entityId);
       if (card) {
-        const effectiveDate = card.lastReviewedAt ?? card.firstLearnedAt;
+        const effectiveDate = mutationDate ?? card.lastReviewedAt ?? card.firstLearnedAt;
         if (effectiveDate <= date) {
           candidates.push({
             entityType,
@@ -394,7 +395,7 @@ export class SqliteRepository implements RecallRepository {
 
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null {
     const statement = this.db.prepare(`
-      SELECT entity_type, entity_id, status, remote_id, retry_count, last_attempt_at,
+      SELECT entity_type, entity_id, status, remote_id, mutation_date, retry_count, last_attempt_at,
              last_success_at, last_error
       FROM sync_state
       WHERE entity_type = ? AND entity_id = ?
@@ -409,6 +410,7 @@ export class SqliteRepository implements RecallRepository {
       entityId: String(row.entity_id),
       status: String(row.status) as SyncState["status"],
       remoteId: row.remote_id ? String(row.remote_id) : null,
+      mutationDate: row.mutation_date ? String(row.mutation_date) : null,
       retryCount: Number(row.retry_count),
       lastAttemptAt: row.last_attempt_at ? String(row.last_attempt_at) : null,
       lastSuccessAt: row.last_success_at ? String(row.last_success_at) : null,
@@ -416,22 +418,23 @@ export class SqliteRepository implements RecallRepository {
     };
   }
 
-  markSyncPending(entityType: "daily_summary" | "card", entityId: string): void {
+  markSyncPending(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void {
     const current = this.getSyncState(entityType, entityId);
     const statement = this.db.prepare(`
       INSERT INTO sync_state (
-        entity_type, entity_id, status, remote_id, retry_count,
+        entity_type, entity_id, status, remote_id, mutation_date, retry_count,
         last_attempt_at, last_success_at, last_error, updated_at
       )
-      VALUES (?, ?, 'pending', ?, ?, NULL, NULL, NULL, ?)
+      VALUES (?, ?, 'pending', ?, ?, ?, NULL, NULL, NULL, ?)
       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
         status = 'pending',
         remote_id = excluded.remote_id,
+        mutation_date = excluded.mutation_date,
         retry_count = excluded.retry_count,
         last_error = NULL,
         updated_at = excluded.updated_at
     `);
-    statement.run(entityType, entityId, current?.remoteId ?? null, current?.retryCount ?? 0, nowIso());
+    statement.run(entityType, entityId, current?.remoteId ?? null, mutationDate, current?.retryCount ?? 0, nowIso());
   }
 
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void {
@@ -453,13 +456,14 @@ export class SqliteRepository implements RecallRepository {
     const current = this.getSyncState(entityType, entityId);
     const statement = this.db.prepare(`
       INSERT INTO sync_state (
-        entity_type, entity_id, status, remote_id, retry_count,
+        entity_type, entity_id, status, remote_id, mutation_date, retry_count,
         last_attempt_at, last_success_at, last_error, updated_at
       )
-      VALUES (?, ?, 'failed', ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, 'failed', ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
         status = 'failed',
         remote_id = excluded.remote_id,
+        mutation_date = excluded.mutation_date,
         retry_count = excluded.retry_count,
         last_attempt_at = excluded.last_attempt_at,
         last_error = excluded.last_error,
@@ -470,6 +474,7 @@ export class SqliteRepository implements RecallRepository {
       entityType,
       entityId,
       current?.remoteId ?? null,
+      current?.mutationDate ?? null,
       (current?.retryCount ?? 0) + 1,
       timestamp,
       current?.lastSuccessAt ?? null,

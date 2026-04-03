@@ -202,6 +202,58 @@ test("sync candidates do not include future-dated pending rows", async () => {
   }
 });
 
+test("card updates from a later extraction do not sync on the original day", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-card-update-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_base",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Original answer.",
+        keyPoints: ["Original"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.markSyncSuccess("card", "card_base", "page-base");
+
+    repo.saveCards([
+      {
+        cardId: "card_newer",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Updated answer.",
+        keyPoints: ["Updated"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    assert.equal(repo.listSyncCandidates("2026-04-03").length, 0);
+    assert.equal(repo.listSyncCandidates("2026-04-05").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("schema validation failures mark pending sync rows as failed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-schema-fail-"));
   const dbPath = join(workspace, "cache", "test.db");

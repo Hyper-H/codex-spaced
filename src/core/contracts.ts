@@ -13,6 +13,7 @@ export interface SyncState {
   entityId: string;
   status: "pending" | "success" | "failed";
   remoteId: string | null;
+  mutationDate: string | null;
   retryCount: number;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
@@ -53,7 +54,7 @@ export interface RecallRepository {
   listReviewHistory(cardId: string): ReviewHistoryEntry[];
   listSyncCandidates(date: string): SyncCandidate[];
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null;
-  markSyncPending(entityType: "daily_summary" | "card", entityId: string): void;
+  markSyncPending(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
   markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;
 }
