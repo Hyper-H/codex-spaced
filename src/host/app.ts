@@ -89,6 +89,10 @@ export class RecallApp {
       return { status: "dry_run", items };
     }
 
+    if (items.length === 0) {
+      return { status: "success", items: [] };
+    }
+
     if (!this.notionSync) {
       return { status: "not_configured", items };
     }

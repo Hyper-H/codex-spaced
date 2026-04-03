@@ -198,8 +198,6 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     assertValidDate(date);
     const paths = defaultPaths(date, parsed.flags);
     const pipelineOptions = buildPipelineOptions(date, parsed.flags);
-    runtime = createRuntime(paths, env);
-    const app = runtime.app;
     const resolvedDebugMeta = {
       command,
       date,
@@ -210,6 +208,62 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       force: pipelineOptions.force,
       ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
     };
+
+    if (command === "collect" && pipelineOptions.dryRun) {
+      stage = "collect";
+      const threads = await new JsonThreadSource(paths.inputPath).collectByDate(date, pipelineOptions.limit);
+      counts.threads_collected = threads.length;
+      return withDebug(threads.map(serializeThread), debugEnabled, {
+        ...resolvedDebugMeta,
+        ...counts
+      });
+    }
+
+    if (command === "run daily" && pipelineOptions.dryRun) {
+      stage = "collect";
+      const preview = await previewDailyPipeline(new JsonThreadSource(paths.inputPath), {
+        date,
+        ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
+      });
+      return withDebug({
+        ...serializeDailyRun({
+          threadsCollected: preview.threads.length,
+          extractionsGenerated: preview.extractions.length,
+          cardsGenerated: preview.cards.length,
+          summary: preview.summary
+        }),
+        sync: {
+          status: "dry_run",
+          items: [
+            ...(preview.summary
+              ? [{
+                  entity_type: "daily_summary",
+                  entity_id: preview.summary.date,
+                  remote_id: null,
+                  result: null,
+                  error: null
+                }]
+              : []),
+            ...preview.cards.map((card) => ({
+              entity_type: "card",
+              entity_id: card.cardId,
+              remote_id: null,
+              result: null,
+              error: null
+            }))
+          ]
+        }
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        threads_collected: preview.threads.length,
+        extractions_generated: preview.extractions.length,
+        cards_generated: preview.cards.length,
+        sync_status: "dry_run"
+      });
+    }
+
+    runtime = createRuntime(paths, env);
+    const app = runtime.app;
     if (command === "collect") {
       stage = "collect";
       const threads = await app.collect(pipelineOptions);
@@ -312,48 +366,6 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "run daily") {
-      if (pipelineOptions.dryRun) {
-        const preview = await previewDailyPipeline(new JsonThreadSource(paths.inputPath), {
-          date,
-          ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
-        });
-        return withDebug({
-          ...serializeDailyRun({
-            threadsCollected: preview.threads.length,
-            extractionsGenerated: preview.extractions.length,
-            cardsGenerated: preview.cards.length,
-            summary: preview.summary
-          }),
-          sync: {
-            status: "dry_run",
-            items: [
-              ...(preview.summary
-                ? [{
-                    entity_type: "daily_summary",
-                    entity_id: preview.summary.date,
-                    remote_id: null,
-                    result: null,
-                    error: null
-                  }]
-                : []),
-              ...preview.cards.map((card) => ({
-                entity_type: "card",
-                entity_id: card.cardId,
-                remote_id: null,
-                result: null,
-                error: null
-              }))
-            ]
-          }
-        }, debugEnabled, {
-          ...resolvedDebugMeta,
-          threads_collected: preview.threads.length,
-          extractions_generated: preview.extractions.length,
-          cards_generated: preview.cards.length,
-          sync_status: "dry_run"
-        });
-      }
-
       stage = "collect";
       const threads = await app.collect(pipelineOptions);
       counts.threads_collected = threads.length;

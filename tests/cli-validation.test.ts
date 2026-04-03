@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -222,6 +222,27 @@ test("run daily dry-run previews the current invocation on both fresh and warm d
       { ...freshPreview.result, summary: freshSummary },
       { ...warmPreview.result, summary: warmSummary }
     );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("pure dry-run preview paths do not create sqlite files", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-db-"));
+  const dbPath = join(workspace, "nested", "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const fixturePath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+
+  try {
+    await executeCli(
+      ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--dry-run"],
+      process.env
+    );
+    await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--output-dir", outputDir, "--dry-run"],
+      process.env
+    );
+    assert.equal(existsSync(dbPath), false);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

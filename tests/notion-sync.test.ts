@@ -172,6 +172,36 @@ test("pending sync rows remain candidates after the mutation date", async () => 
   }
 });
 
+test("sync candidates do not include future-dated pending rows", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-date-scope-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const app = new RecallApp(source, repo, writer, new SuccessfulSyncAdapter());
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const cardId = repo.listDueCards("2026-04-04")[0]?.cardId;
+    assert.ok(cardId);
+    app.gradeReview("2026-04-04", cardId, "good");
+
+    const earlierCandidates = repo.listSyncCandidates("2026-04-03");
+    assert.ok(!earlierCandidates.some((candidate) => candidate.entityType === "card" && candidate.entityId === cardId));
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("schema validation failures mark pending sync rows as failed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-schema-fail-"));
   const dbPath = join(workspace, "cache", "test.db");
@@ -195,6 +225,28 @@ test("schema validation failures mark pending sync rows as failed", async () => 
     const summaryState = repo.getSyncState("daily_summary", "2026-04-03");
     assert.equal(summaryState?.status, "failed");
     assert.equal(summaryState?.retryCount, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("empty sync batches short-circuit before schema validation", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-empty-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const adapter = new SchemaFailingSyncAdapter();
+  const app = new RecallApp(source, repo, writer, adapter);
+
+  try {
+    const report = await app.sync("2026-04-05", false);
+    assert.equal(report.status, "success");
+    assert.equal(report.items.length, 0);
+    assert.equal(adapter.validated, false);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
