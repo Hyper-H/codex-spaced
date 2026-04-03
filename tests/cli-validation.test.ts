@@ -363,3 +363,17 @@ test("executeCli rejects unexpected positional tokens", async () => {
     /Unexpected positional arguments/
   );
 });
+
+test("executeCli does not let boolean flags swallow stray positional tokens", async () => {
+  await assert.rejects(
+    () => executeCli(["run", "daily", "--dry-run", "accidental", "--date", "2026-04-03"], process.env),
+    /Unexpected positional arguments/
+  );
+});
+
+test("executeCli rejects value flags without values", async () => {
+  await assert.rejects(
+    () => executeCli(["collect", "--date", "2026-04-03", "--input"], process.env),
+    /requires a value/
+  );
+});

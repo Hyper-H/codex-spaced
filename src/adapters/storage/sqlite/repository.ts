@@ -221,7 +221,7 @@ export class SqliteRepository implements RecallRepository {
           first_learned_at = ?,
           next_review_at = ?,
           status = ?,
-          source_thread_id = COALESCE(source_thread_id, ?)
+          source_thread_id = ?
       WHERE canonical_key = ?
     `);
     const existingByCanonicalKey = this.db.prepare(`
@@ -241,6 +241,10 @@ export class SqliteRepository implements RecallRepository {
           existingCard && existingCard.lastReviewedAt === null && existingCard.reviewStage === 0
             ? scheduleNextReview(mergedFirstLearnedAt, 0)
             : existingCard?.nextReviewAt ?? card.nextReviewAt;
+        const mergedStatus =
+          existingCard?.status === "suspended"
+            ? "suspended"
+            : card.status;
         const shouldUpdate =
           !existingCard ||
           existingCard.question !== card.question ||
@@ -249,7 +253,8 @@ export class SqliteRepository implements RecallRepository {
           toJson(existingCard.tags) !== toJson(card.tags) ||
           existingCard.firstLearnedAt !== mergedFirstLearnedAt ||
           existingCard.nextReviewAt !== mergedNextReviewAt ||
-          existingCard.status !== card.status;
+          existingCard.status !== mergedStatus ||
+          existingCard.sourceThreadId !== card.sourceThreadId;
         if (shouldUpdate) {
           updateExistingByCanonicalKey.run(
             card.question,
@@ -258,7 +263,7 @@ export class SqliteRepository implements RecallRepository {
             toJson(card.tags),
             mergedFirstLearnedAt,
             mergedNextReviewAt,
-            card.status,
+            mergedStatus,
             card.sourceThreadId,
             card.canonicalKey
           );
@@ -314,11 +319,10 @@ export class SqliteRepository implements RecallRepository {
     const staleQuery = `
       SELECT card_id
       FROM cards
-      WHERE first_learned_at = ?
-        AND source_thread_id IN (${threadPlaceholders})
+      WHERE source_thread_id IN (${threadPlaceholders})
         ${activeCardIds.length > 0 ? `AND card_id NOT IN (${activePlaceholders})` : ""}
     `;
-    const staleRows = this.db.prepare(staleQuery).all(date, ...sourceThreadIds, ...activeCardIds);
+    const staleRows = this.db.prepare(staleQuery).all(...sourceThreadIds, ...activeCardIds);
     const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
     const deleteSyncState = this.db.prepare(`DELETE FROM sync_state WHERE entity_type = 'card' AND entity_id = ?`);
     const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);

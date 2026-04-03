@@ -230,6 +230,56 @@ test("duplicate card merges keep the earliest learned date", async () => {
   }
 });
 
+test("duplicate card merges preserve suspended status", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-suspended-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_existing",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "suspended"
+      }
+    ]);
+
+    repo.saveCards([
+      {
+        cardId: "card_new",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    assert.equal(repo.getCardById("card_existing")?.status, "suspended");
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("updating an existing thread resets extraction state", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-thread-update-"));
   const dbPath = join(workspace, "cache", "test.db");

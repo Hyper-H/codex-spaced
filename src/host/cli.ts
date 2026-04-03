@@ -22,6 +22,8 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "run daily": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit"],
   "run review": ["date", "db", "debug", "limit"]
 };
+const BOOLEAN_FLAGS = new Set(["dry-run", "debug", "force"]);
+const VALUE_FLAGS = new Set(["date", "input", "db", "output-dir", "limit", "card-id", "grade"]);
 
 const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
   "collect": 1,
@@ -51,7 +53,21 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
 
     const key = token.slice(2);
+    if (BOOLEAN_FLAGS.has(key)) {
+      flags[key] = true;
+      continue;
+    }
+
     const nextToken = argv[index + 1];
+    if (VALUE_FLAGS.has(key)) {
+      if (!nextToken || nextToken.startsWith("--")) {
+        throw new Error(`Flag --${key} requires a value.`);
+      }
+      flags[key] = nextToken;
+      index += 1;
+      continue;
+    }
+
     if (!nextToken || nextToken.startsWith("--")) {
       flags[key] = true;
       continue;
