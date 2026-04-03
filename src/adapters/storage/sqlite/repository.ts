@@ -301,26 +301,43 @@ export class SqliteRepository implements RecallRepository {
   }
 
   listSyncCandidates(date: string): SyncCandidate[] {
+    const syncRows = this.db.prepare(`
+      SELECT entity_type, entity_id, status, remote_id
+      FROM sync_state
+      WHERE status IN ('pending', 'failed')
+    `).all();
     const candidates: SyncCandidate[] = [];
-    const summary = this.getDailySummary(date);
-    if (summary) {
-      const syncState = this.getSyncState("daily_summary", summary.date);
-      candidates.push({
-        entityType: "daily_summary",
-        entityId: summary.date,
-        remoteId: syncState?.remoteId ?? null,
-        payload: summary
-      });
-    }
 
-    for (const card of this.listCardsByDate(date)) {
-      const syncState = this.getSyncState("card", card.cardId);
-      candidates.push({
-        entityType: "card",
-        entityId: card.cardId,
-        remoteId: syncState?.remoteId ?? null,
-        payload: card
-      });
+    for (const row of syncRows) {
+      const entityType = String(row.entity_type) as SyncCandidate["entityType"];
+      const entityId = String(row.entity_id);
+      const remoteId = row.remote_id ? String(row.remote_id) : null;
+
+      if (entityType === "daily_summary") {
+        const summary = this.getDailySummary(entityId);
+        if (summary && (summary.date === date || String(row.status) === "failed")) {
+          candidates.push({
+            entityType,
+            entityId,
+            remoteId,
+            payload: summary
+          });
+        }
+        continue;
+      }
+
+      const card = this.getCardById(entityId);
+      if (
+        card &&
+        (card.firstLearnedAt === date || card.lastReviewedAt === date || String(row.status) === "failed")
+      ) {
+        candidates.push({
+          entityType,
+          entityId,
+          remoteId,
+          payload: card
+        });
+      }
     }
 
     return candidates;

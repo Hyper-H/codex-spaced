@@ -93,6 +93,42 @@ function printJson(payload: unknown): void {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 }
 
+function withDebug<T>(
+  payload: T,
+  enabled: boolean,
+  meta: {
+    command: string;
+    date: string;
+    inputPath: string;
+    dbPath: string;
+    outputDir: string;
+    dryRun: boolean;
+    force: boolean;
+    limit?: number;
+  } & Record<string, unknown>
+) {
+  if (!enabled) {
+    return payload;
+  }
+
+  return {
+    result: payload,
+    debug: {
+      command: meta.command,
+      date: meta.date,
+      input_path: meta.inputPath,
+      db_path: meta.dbPath,
+      output_dir: meta.outputDir,
+      dry_run: meta.dryRun,
+      force: meta.force,
+      limit: meta.limit ?? null,
+      ...Object.fromEntries(
+        Object.entries(meta).filter(([key]) => !["command", "date", "inputPath", "dbPath", "outputDir", "dryRun", "force", "limit"].includes(key))
+      )
+    }
+  };
+}
+
 function buildPipelineOptions(date: string, parsed: ParsedArgs["flags"]) {
   const limit = optionalNumberFlag(parsed, "limit");
   return {
@@ -133,33 +169,61 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
   const date = requireStringFlag(parsed.flags, "date");
   assertValidDate(date);
 
-  const runtime = createRuntime(defaultPaths(date, parsed.flags), env);
+  const paths = defaultPaths(date, parsed.flags);
+  const runtime = createRuntime(paths, env);
   const app = runtime.app;
   const pipelineOptions = buildPipelineOptions(date, parsed.flags);
+  const debugEnabled = booleanFlag(parsed.flags, "debug");
+  const debugMeta = {
+    command,
+    date,
+    inputPath: paths.inputPath,
+    dbPath: paths.dbPath,
+    outputDir: paths.outputDir,
+    dryRun: pipelineOptions.dryRun,
+    force: pipelineOptions.force,
+    ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
+  };
 
   try {
     if (command === "collect") {
       const threads = await app.collect(pipelineOptions);
-      return threads.map(serializeThread);
+      return withDebug(threads.map(serializeThread), debugEnabled, {
+        ...debugMeta,
+        threads_collected: threads.length
+      });
     }
 
     if (command === "extract") {
       const extractions = await app.extract(pipelineOptions);
-      return extractions.map(serializeExtraction);
+      return withDebug(extractions.map(serializeExtraction), debugEnabled, {
+        ...debugMeta,
+        extractions_generated: extractions.length
+      });
     }
 
     if (command === "summarize") {
       const summary = await app.summarize(pipelineOptions);
-      return summary ? serializeSummary(summary) : null;
+      return withDebug(summary ? serializeSummary(summary) : null, debugEnabled, {
+        ...debugMeta,
+        summary_retained: summary !== null
+      });
     }
 
     if (command === "cards generate") {
       const cards = await app.cards(pipelineOptions);
-      return cards.map(serializeCard);
+      return withDebug(cards.map(serializeCard), debugEnabled, {
+        ...debugMeta,
+        cards_generated: cards.length
+      });
     }
 
     if (command === "review schedule") {
-      return serializeReviewQueue(app.reviewQueue(date));
+      const queue = serializeReviewQueue(app.reviewQueue(date));
+      return withDebug(queue, debugEnabled, {
+        ...debugMeta,
+        due_cards_count: queue.due_cards.length
+      });
     }
 
     if (command === "review grade") {
@@ -170,7 +234,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       }
 
       const result = app.gradeReview(date, cardId, grade);
-      return {
+      return withDebug({
         card_id: result.cardId,
         grade: result.grade,
         next_stage: result.nextStage,
@@ -185,12 +249,15 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           next_review_at: entry.nextReviewAt,
           recorded_at: entry.recordedAt
         }))
-      };
+      }, debugEnabled, {
+        ...debugMeta,
+        review_history_count: result.history.length
+      });
     }
 
     if (command === "notion sync") {
       const report = await app.sync(date, booleanFlag(parsed.flags, "dry-run"));
-      return {
+      return withDebug({
         status: report.status,
         items: report.items.map((item) => ({
           entity_type: item.entityType,
@@ -203,12 +270,16 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           result: item.result ?? null,
           error: item.error ?? null
         }))
-      };
+      }, debugEnabled, {
+        ...debugMeta,
+        sync_candidate_count: report.items.length,
+        sync_status: report.status
+      });
     }
 
     if (command === "run daily") {
       const result = await app.runDaily(pipelineOptions);
-      return {
+      return withDebug({
         ...serializeDailyRun(result),
         sync: result.sync
           ? {
@@ -222,11 +293,21 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               }))
             }
           : null
-      };
+      }, debugEnabled, {
+        ...debugMeta,
+        threads_collected: result.threadsCollected,
+        extractions_generated: result.extractionsGenerated,
+        cards_generated: result.cardsGenerated,
+        sync_status: result.sync?.status ?? null
+      });
     }
 
     if (command === "run review") {
-      return serializeReviewQueue(app.reviewQueue(date));
+      const queue = serializeReviewQueue(app.reviewQueue(date));
+      return withDebug(queue, debugEnabled, {
+        ...debugMeta,
+        due_cards_count: queue.due_cards.length
+      });
     }
 
     throw new Error(`Unsupported command: ${parsed.positional.join(" ")}`);

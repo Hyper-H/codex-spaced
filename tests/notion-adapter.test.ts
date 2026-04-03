@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { NotionAdapter } from "../src/adapters/notion/client.js";
+
+function okJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+test("NotionAdapter validates required schemas", async () => {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const adapter = new NotionAdapter({
+    apiKey: "test",
+    dailyDatabaseId: "daily-db",
+    cardsDatabaseId: "cards-db",
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("daily-db")) {
+        return okJson({
+          properties: {
+            Title: {},
+            Date: {},
+            Summary: {},
+            Topics: {},
+            "Key Learnings": {},
+            "Threads Count": {},
+            "Generated At": {}
+          }
+        });
+      }
+
+      return okJson({
+        properties: {
+          Title: {},
+          Question: {},
+          Answer: {},
+          "Key Points": {},
+          Tags: {},
+          "Source Thread ID": {},
+          "Source Date": {},
+          "Review Stage": {},
+          "Last Reviewed At": {},
+          "Next Review At": {},
+          Difficulty: {},
+          Status: {}
+        }
+      });
+    }
+  });
+
+  await adapter.validateSchemas();
+  assert.equal(calls.length, 2);
+});
+
+test("NotionAdapter emits POST and PATCH request shapes", async () => {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const adapter = new NotionAdapter({
+    apiKey: "test",
+    dailyDatabaseId: "daily-db",
+    cardsDatabaseId: "cards-db",
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("/databases/")) {
+        return okJson({
+          properties: {
+            Title: {},
+            Date: {},
+            Summary: {},
+            Topics: {},
+            "Key Learnings": {},
+            "Threads Count": {},
+            "Generated At": {},
+            Question: {},
+            Answer: {},
+            "Key Points": {},
+            Tags: {},
+            "Source Thread ID": {},
+            "Source Date": {},
+            "Review Stage": {},
+            "Last Reviewed At": {},
+            "Next Review At": {},
+            Difficulty: {},
+            Status: {}
+          }
+        });
+      }
+      return okJson({ id: "page-123" });
+    }
+  });
+
+  await adapter.validateSchemas();
+  await adapter.syncDailySummary(
+    {
+      date: "2026-04-03",
+      title: "Daily Learning Log - 2026-04-03",
+      summary: "Summary",
+      topics: ["oauth"],
+      keyLearnings: ["State validation"],
+      problemsSolved: ["Problem"],
+      weakPoints: ["Question"],
+      reviewSuggestions: ["Review"],
+      threadsCount: 1,
+      generatedAt: "2026-04-03T00:00:00.000Z"
+    },
+    null
+  );
+  await adapter.syncCard(
+    {
+      cardId: "card_1",
+      canonicalKey: "why",
+      question: "Why?",
+      answer: "Because.",
+      keyPoints: ["Point"],
+      tags: ["tag"],
+      sourceThreadId: "thread",
+      firstLearnedAt: "2026-04-03",
+      reviewStage: 0,
+      lastReviewedAt: null,
+      nextReviewAt: "2026-04-04",
+      difficulty: "good",
+      status: "active"
+    },
+    "page-123"
+  );
+
+  const postCall = calls.find((call) => call.init?.method === "POST");
+  const patchCall = calls.find((call) => call.init?.method === "PATCH");
+
+  assert.ok(postCall);
+  assert.ok(String(postCall.url).includes("/pages"));
+  assert.match(String(postCall.init?.body), /daily-db/);
+  assert.ok(patchCall);
+  assert.ok(String(patchCall.url).includes("/pages/page-123"));
+  assert.match(String(patchCall.init?.body), /Question/);
+});

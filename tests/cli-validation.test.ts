@@ -37,3 +37,24 @@ test("executeCli rejects malformed createdAt timestamps", async () => {
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("executeCli emits structured debug diagnostics", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-"));
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    const result = await executeCli(
+      ["collect", "--date", "2026-04-03", "--dry-run", "--db", dbPath, "--debug"],
+      process.env
+    ) as {
+      result: unknown[];
+      debug: { command: string; threads_collected: number; db_path: string };
+    };
+
+    assert.equal(result.debug.command, "collect");
+    assert.equal(result.debug.threads_collected, 3);
+    assert.match(result.debug.db_path, /test\.db$/);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

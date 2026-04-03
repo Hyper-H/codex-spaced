@@ -1,6 +1,26 @@
 import { readFile } from "node:fs/promises";
 import { RawExportThread, Thread, assertValidTimestamp, normalizeDate } from "../../core/domain.js";
 
+function validateMessages(messages: unknown, index: number): asserts messages is RawExportThread["messages"] {
+  if (!Array.isArray(messages)) {
+    throw new Error(`Thread at index ${index} is missing a valid messages array.`);
+  }
+
+  for (const [messageIndex, message] of messages.entries()) {
+    if (!message || typeof message !== "object") {
+      throw new Error(`Thread at index ${index} has an invalid message at position ${messageIndex}.`);
+    }
+
+    const candidate = message as { role?: unknown; content?: unknown };
+    if (!["user", "assistant", "system"].includes(String(candidate.role))) {
+      throw new Error(`Thread at index ${index} has an unsupported role at message ${messageIndex}.`);
+    }
+    if (typeof candidate.content !== "string") {
+      throw new Error(`Thread at index ${index} has a non-string content field at message ${messageIndex}.`);
+    }
+  }
+}
+
 export async function readRawExport(inputPath: string): Promise<RawExportThread[]> {
   const raw = await readFile(inputPath, "utf8");
   const parsed = JSON.parse(raw) as unknown;
@@ -19,6 +39,7 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
       throw new Error(`Thread at index ${index} is missing required fields.`);
     }
     assertValidTimestamp(thread.createdAt);
+    validateMessages(thread.messages, index);
 
     const normalized: RawExportThread = {
       id: thread.id,
