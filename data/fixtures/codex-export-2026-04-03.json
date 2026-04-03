@@ -1,0 +1,47 @@
+[
+  {
+    "id": "t_oauth_callback",
+    "title": "How to fix OAuth callback in Next.js",
+    "createdAt": "2026-04-03T10:30:00+08:00",
+    "messages": [
+      {
+        "role": "user",
+        "content": "How should I handle OAuth callback state validation in Next.js so I do not leak tokens?"
+      },
+      {
+        "role": "assistant",
+        "content": "Resolution: Validate the state value inside the callback route, bind it to the initiating session, and avoid long-lived token storage in localStorage.\nLearned:\n- OAuth callback state validation protects the authorization flow from CSRF.\n- Short-lived session storage is safer than long-lived localStorage for sensitive tokens.\nReview:\nQ: Why must an OAuth callback validate the state parameter?\nA: It confirms the callback belongs to the same auth flow and helps prevent CSRF.\nQ: Why should sensitive OAuth tokens avoid long-lived localStorage?\nA: Long-lived localStorage increases the blast radius of token theft and weakens session controls.\nTags: oauth, nextjs, security"
+      }
+    ]
+  },
+  {
+    "id": "t_sqlite_cli",
+    "title": "Node CLI storage choices for a local-first tool",
+    "createdAt": "2026-04-03T16:00:00+08:00",
+    "messages": [
+      {
+        "role": "user",
+        "content": "I am building a local-first CLI. Should I keep state in JSON files or use SQLite?"
+      },
+      {
+        "role": "assistant",
+        "content": "Resolution: Use SQLite as the system of record and keep JSON for fixtures or exports only.\nLearned:\n- SQLite simplifies idempotent writes, dedupe, and queryable state for repeatable automation.\n- JSON exports are useful for fixtures and debugging, but become brittle as workflow state grows.\nReview:\nQ: Why is SQLite a better system of record than plain JSON for this workflow?\nA: SQLite makes dedupe, retries, scheduling queries, and incremental processing much easier to manage safely.\nTags: sqlite, cli, architecture"
+      }
+    ]
+  },
+  {
+    "id": "t_trivial_rename",
+    "title": "Rename a local variable",
+    "createdAt": "2026-04-03T18:15:00+08:00",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Can you rename temp to messageCount?"
+      },
+      {
+        "role": "assistant",
+        "content": "Resolution: Renamed the variable to messageCount."
+      }
+    ]
+  }
+]

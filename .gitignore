@@ -1,4 +1,9 @@
 .humanize/
+data/cache/
+data/raw/
+data/extracted/
+data/summaries/
+data/cards/
 node_modules/
 dist/
 build/
