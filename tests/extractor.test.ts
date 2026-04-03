@@ -70,3 +70,20 @@ test("extractLearning parses numbered learned sections", () => {
     "401 means the caller is unauthorized."
   ]);
 });
+
+test("extractLearning derives resolution from earlier assistant turns", () => {
+  const extraction = extractLearning({
+    threadId: "t_resolution",
+    title: "Multi-turn resolution",
+    createdAt: "2026-04-03T18:15:00+08:00",
+    date: "2026-04-03",
+    source: "codex-export",
+    messages: [
+      { role: "user", content: "How do I fix this?" },
+      { role: "assistant", content: "Resolution: Reset the OAuth state and retry the callback flow." },
+      { role: "assistant", content: "Glad that helped." }
+    ]
+  });
+
+  assert.match(extraction.resolution, /Reset the OAuth state/);
+});

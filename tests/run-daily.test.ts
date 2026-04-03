@@ -209,6 +209,73 @@ test("updating an existing thread resets extraction state", async () => {
   }
 });
 
+test("regenerating a changed thread removes obsolete cards", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-stale-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t_oauth",
+          title: "OAuth thread",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [
+            { role: "user", content: "How should I handle callback state?" },
+            {
+              role: "assistant",
+              content: "Resolution: Validate state.\nLearned:\n- State prevents CSRF.\nReview:\nQ: Why validate state?\nA: To prevent CSRF.\nQ: Why avoid localStorage?\nA: Because it is risky.\nTags: oauth"
+            }
+          ]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listCardsByDate("2026-04-03").length, 2);
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t_oauth",
+          title: "OAuth thread",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [
+            { role: "user", content: "How should I handle callback state?" },
+            {
+              role: "assistant",
+              content: "Resolution: Validate state.\nLearned:\n- State prevents CSRF.\nReview:\nQ: Why validate state?\nA: To prevent CSRF.\nTags: oauth"
+            }
+          ]
+        }
+      ])
+    );
+
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listCardsByDate("2026-04-03").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("RecallApp.runDaily dry-run uses the in-memory preview pipeline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-app-dry-run-"));
   const dbPath = join(workspace, "cache", "test.db");

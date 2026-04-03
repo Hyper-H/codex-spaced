@@ -264,6 +264,35 @@ export class SqliteRepository implements RecallRepository {
     return written;
   }
 
+  removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[]): number {
+    if (sourceThreadIds.length === 0) {
+      return 0;
+    }
+
+    const threadPlaceholders = sourceThreadIds.map(() => "?").join(", ");
+    const activePlaceholders = activeCardIds.length > 0 ? activeCardIds.map(() => "?").join(", ") : "";
+    const staleQuery = `
+      SELECT card_id
+      FROM cards
+      WHERE first_learned_at = ?
+        AND source_thread_id IN (${threadPlaceholders})
+        ${activeCardIds.length > 0 ? `AND card_id NOT IN (${activePlaceholders})` : ""}
+    `;
+    const staleRows = this.db.prepare(staleQuery).all(date, ...sourceThreadIds, ...activeCardIds);
+    const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
+    const deleteSyncState = this.db.prepare(`DELETE FROM sync_state WHERE entity_type = 'card' AND entity_id = ?`);
+    const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);
+
+    for (const row of staleRows) {
+      const cardId = String(row.card_id);
+      deleteReviewHistory.run(cardId);
+      deleteSyncState.run(cardId);
+      deleteCard.run(cardId);
+    }
+
+    return staleRows.length;
+  }
+
   listCardsByDate(date: string): Card[] {
     const statement = this.db.prepare(`
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,

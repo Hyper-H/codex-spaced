@@ -109,14 +109,14 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
 function backfillCanonicalKeys(database: DatabaseSync): void {
   const rows = database.prepare(`
-    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at
+    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status
     FROM cards
     ORDER BY created_at ASC, card_id ASC
   `).all();
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards
-    SET canonical_key = ?, first_learned_at = ?, next_review_at = ?
+    SET canonical_key = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
     WHERE card_id = ?
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
@@ -157,14 +157,32 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         String(survivor.first_learned_at) <= String(row.first_learned_at)
           ? String(survivor.first_learned_at)
           : String(row.first_learned_at);
+      const duplicateIsMoreAdvanced =
+        (row.last_reviewed_at != null && survivor.last_reviewed_at == null) ||
+        (row.last_reviewed_at != null &&
+          survivor.last_reviewed_at != null &&
+          String(row.last_reviewed_at) > String(survivor.last_reviewed_at)) ||
+        (row.last_reviewed_at == null &&
+          survivor.last_reviewed_at == null &&
+          Number(row.review_stage) > Number(survivor.review_stage));
+      const authoritative = duplicateIsMoreAdvanced ? row : survivor;
       const mergedNextReviewAt =
-        survivor.last_reviewed_at == null && Number(survivor.review_stage) === 0
+        authoritative.last_reviewed_at == null && Number(authoritative.review_stage) === 0
           ? (String(survivor.next_review_at) <= String(row.next_review_at)
               ? String(survivor.next_review_at)
               : String(row.next_review_at))
-          : String(survivor.next_review_at);
+          : String(authoritative.next_review_at);
 
-      updateMergedCard.run(canonicalKey, mergedFirstLearnedAt, mergedNextReviewAt, survivorId);
+      updateMergedCard.run(
+        canonicalKey,
+        mergedFirstLearnedAt,
+        Number(authoritative.review_stage),
+        authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
+        mergedNextReviewAt,
+        String(authoritative.difficulty ?? "good"),
+        String(authoritative.status ?? "active"),
+        survivorId
+      );
       moveReviewHistory.run(survivorId, cardId);
 
       const survivorSync = getSyncState.get(survivorId) as Record<string, unknown> | undefined;

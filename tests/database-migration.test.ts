@@ -90,6 +90,15 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       const cards = migrated.prepare(`SELECT card_id, canonical_key, first_learned_at FROM cards`).all();
       assert.equal(cards.length, 1);
       assert.equal(String(cards[0]?.first_learned_at), "2026-04-03");
+      const mergedCard = migrated.prepare(`
+        SELECT review_stage, last_reviewed_at, difficulty, status
+        FROM cards
+        WHERE card_id = ?
+      `).get(String(cards[0]?.card_id));
+      assert.equal(Number(mergedCard?.review_stage), 1);
+      assert.equal(String(mergedCard?.last_reviewed_at), "2026-04-04");
+      assert.equal(String(mergedCard?.difficulty), "good");
+      assert.equal(String(mergedCard?.status), "active");
 
       const reviewRows = migrated.prepare(`SELECT DISTINCT card_id FROM review_history`).all();
       assert.equal(reviewRows.length, 1);

@@ -120,15 +120,17 @@ export function extractLearning(thread: Thread): LearningExtraction {
   const userMessages = thread.messages.filter((message) => message.role === "user");
   const assistantMessages = thread.messages.filter((message) => message.role === "assistant");
   const firstUserMessage = userMessages[0]?.content.trim();
-  const lastAssistantMessage = assistantMessages.at(-1)?.content ?? "";
+  const allAssistantContent = assistantMessages.map((message) => message.content);
   const learnedPoints = unique(
     assistantMessages.flatMap((message) => parseBulletSection(message.content, "Learned"))
   );
   const reviewWorthyPoints = assistantMessages.flatMap((message) => parseReviewPoints(message.content));
   const tags = unique(assistantMessages.flatMap((message) => parseTags(message.content)));
   const resolution =
-    parseSection(lastAssistantMessage, "Resolution") ??
-    sentenceCaseSummary(lastAssistantMessage || thread.title, 240);
+    allAssistantContent
+      .map((message) => parseSection(message, "Resolution"))
+      .find((candidate): candidate is string => Boolean(candidate)) ??
+    sentenceCaseSummary(allAssistantContent.join(" ") || thread.title, 240);
 
   return {
     threadId: thread.threadId,

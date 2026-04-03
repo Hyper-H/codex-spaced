@@ -79,7 +79,18 @@ export async function generateReviewCards(
 
   if (!options.dryRun && cards.length > 0) {
     repo.saveCards(cards);
+    repo.removeObsoleteCardsForDate(
+      options.date,
+      [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
+      cards.map((card) => card.cardId)
+    );
     await writer.write("cards", `${options.date}.json`, cards);
+  } else if (!options.dryRun && cards.length === 0) {
+    repo.removeObsoleteCardsForDate(
+      options.date,
+      [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
+      []
+    );
   }
 
   return cards;
