@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { RawExportThread, Thread, normalizeDate } from "../../core/domain.js";
+import { RawExportThread, Thread, assertValidTimestamp, normalizeDate } from "../../core/domain.js";
 
 export async function readRawExport(inputPath: string): Promise<RawExportThread[]> {
   const raw = await readFile(inputPath, "utf8");
@@ -18,6 +18,7 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
     if (!thread.id || !thread.title || !thread.createdAt || !Array.isArray(thread.messages)) {
       throw new Error(`Thread at index ${index} is missing required fields.`);
     }
+    assertValidTimestamp(thread.createdAt);
 
     const normalized: RawExportThread = {
       id: thread.id,

@@ -1,37 +1,47 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-source.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
-import { runDaily } from "../src/core/pipeline.js";
+import { runDailyPipeline } from "../src/core/pipeline.js";
+import { ArtifactWriter } from "../src/core/contracts.js";
+
+class MemoryWriter implements ArtifactWriter {
+  public readonly writes: Array<{ kind: string; name: string; payload: unknown }> = [];
+
+  async write(kind: "raw" | "extracted" | "summaries" | "cards" | "sync" | "automation", name: string, payload: unknown): Promise<void> {
+    this.writes.push({ kind, name, payload });
+  }
+}
 
 test("runDaily builds a local learning loop from fixture input", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-"));
   const dbPath = join(workspace, "cache", "test.db");
-  const outputDir = join(workspace, "data");
   const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
 
   try {
-    const result = await runDaily(repo, {
+    const result = await runDailyPipeline(source, repo, writer, {
       date: "2026-04-03",
-      inputPath,
-      outputDir,
-      dryRun: false
+      dryRun: false,
+      force: false,
+      debug: false
     });
 
-    assert.equal(result.threadsCollected, 3);
-    assert.equal(result.extractionsGenerated, 3);
-    assert.equal(result.cardsGenerated, 3);
-    assert.equal(result.summary.threadsCount, 2);
+    assert.equal(result.threads.length, 3);
+    assert.equal(result.extractions.length, 3);
+    assert.equal(result.cards.length, 3);
+    assert.equal(result.summary?.threadsCount, 2);
+    assert.equal(writer.writes.length, 4);
 
-    const cardsArtifact = JSON.parse(
-      await readFile(join(outputDir, "cards", "2026-04-03.json"), "utf8")
-    ) as Array<{ question: string }>;
+    const cardsArtifact = writer.writes.find((entry) => entry.kind === "cards")?.payload as Array<{ question: string }>;
     assert.equal(cardsArtifact.length, 3);
     const firstQuestion = cardsArtifact[0]?.question ?? "";
     assert.match(firstQuestion, /OAuth|SQLite/i);

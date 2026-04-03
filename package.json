@@ -11,7 +11,9 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test tests/**/*.test.ts",
-    "cli": "tsx src/host/cli.ts"
+    "cli": "tsx src/host/cli.ts",
+    "automation:daily": "tsx src/host/automation/evening-daily.ts",
+    "automation:review": "tsx src/host/automation/morning-review.ts"
   },
   "devDependencies": {
     "@types/node": "^24.6.0",

@@ -1,0 +1,86 @@
+import { Card, DailySummary, LearningExtraction, ReviewQueue, Thread } from "./domain.js";
+
+export interface ThreadSource {
+  collectByDate(date: string, limit?: number): Promise<Thread[]>;
+}
+
+export interface ArtifactWriter {
+  write(kind: "raw" | "extracted" | "summaries" | "cards" | "sync" | "automation", name: string, payload: unknown): Promise<void>;
+}
+
+export interface SyncState {
+  entityType: "daily_summary" | "card";
+  entityId: string;
+  status: "pending" | "success" | "failed";
+  remoteId: string | null;
+  retryCount: number;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+}
+
+export interface SyncCandidate {
+  entityType: "daily_summary" | "card";
+  entityId: string;
+  remoteId: string | null;
+  payload: DailySummary | Card;
+}
+
+export interface ReviewHistoryEntry {
+  cardId: string;
+  reviewedOn: string;
+  previousStage: number;
+  nextStage: number;
+  grade: Card["difficulty"];
+  previousNextReviewAt: string;
+  nextReviewAt: string;
+  recordedAt: string;
+}
+
+export interface RecallRepository {
+  upsertThreads(threads: Thread[]): number;
+  listThreadsByDate(date: string): Thread[];
+  listUnextractedThreadsByDate(date: string): Thread[];
+  saveExtractions(extractions: LearningExtraction[]): number;
+  listExtractionsByDate(date: string): LearningExtraction[];
+  saveDailySummary(summary: DailySummary): void;
+  getDailySummary(date: string): DailySummary | null;
+  saveCards(cards: Card[]): number;
+  listCardsByDate(date: string): Card[];
+  listDueCards(date: string): Card[];
+  getCardById(cardId: string): Card | null;
+  recordReview(entry: ReviewHistoryEntry): void;
+  listReviewHistory(cardId: string): ReviewHistoryEntry[];
+  listSyncCandidates(date: string): SyncCandidate[];
+  getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null;
+  markSyncPending(entityType: "daily_summary" | "card", entityId: string): void;
+  markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
+  markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;
+}
+
+export interface SyncResult {
+  remoteId: string;
+}
+
+export interface NotionSyncAdapter {
+  validateSchemas(): Promise<void>;
+  syncDailySummary(summary: DailySummary, remoteId: string | null): Promise<SyncResult>;
+  syncCard(card: Card, remoteId: string | null): Promise<SyncResult>;
+}
+
+export interface DailyPipelineOptions {
+  date: string;
+  dryRun: boolean;
+  force: boolean;
+  debug: boolean;
+  limit?: number;
+}
+
+export interface DailyPipelineResult {
+  threads: Thread[];
+  extractions: LearningExtraction[];
+  summary: DailySummary | null;
+  cards: Card[];
+}
+
+export interface ReviewQueueResult extends ReviewQueue {}

@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { executeCli } from "../src/host/cli.js";
+
+test("executeCli rejects missing or invalid dates", async () => {
+  await assert.rejects(() => executeCli(["collect"]), /Missing required flag --date/);
+  await assert.rejects(() => executeCli(["collect", "--date", "2026-99-99"]), /Invalid calendar date/);
+});
+
+test("executeCli rejects malformed createdAt timestamps", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-"));
+  const fixturePath = join(workspace, "bad-fixture.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "bad",
+          title: "Bad timestamp",
+          createdAt: "not-a-date",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath]),
+      /Invalid timestamp/
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

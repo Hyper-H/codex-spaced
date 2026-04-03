@@ -1,0 +1,129 @@
+import { runDailyPipeline, collectThreads, extractThreads, generateReviewCards, summarizeThreads, buildReviewQueue } from "../core/pipeline.js";
+import { ArtifactWriter, DailyPipelineOptions, NotionSyncAdapter, RecallRepository, SyncCandidate, ThreadSource } from "../core/contracts.js";
+import { Card, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
+import { advanceStage, scheduleNextReview } from "../core/scheduler.js";
+
+export interface SyncReport {
+  status: "dry_run" | "success" | "failed" | "not_configured";
+  items: Array<SyncCandidate & { result?: "success" | "failed"; error?: string }>;
+}
+
+export class RecallApp {
+  constructor(
+    private readonly source: ThreadSource,
+    private readonly repo: RecallRepository,
+    private readonly writer: ArtifactWriter,
+    private readonly notionSync: NotionSyncAdapter | null
+  ) {}
+
+  async collect(options: DailyPipelineOptions) {
+    return collectThreads(this.source, this.repo, this.writer, options);
+  }
+
+  async extract(options: DailyPipelineOptions) {
+    return extractThreads(this.repo, this.writer, options);
+  }
+
+  async summarize(options: DailyPipelineOptions) {
+    return summarizeThreads(this.repo, this.writer, options);
+  }
+
+  async cards(options: DailyPipelineOptions) {
+    return generateReviewCards(this.repo, this.writer, options);
+  }
+
+  reviewQueue(date: string) {
+    return buildReviewQueue(this.repo, date);
+  }
+
+  async runDaily(options: DailyPipelineOptions) {
+    const pipeline = await runDailyPipeline(this.source, this.repo, this.writer, options);
+    const sync = options.dryRun ? null : await this.sync(options.date, options.dryRun);
+
+    return {
+      threadsCollected: pipeline.threads.length,
+      extractionsGenerated: pipeline.extractions.length,
+      cardsGenerated: pipeline.cards.length,
+      summary: pipeline.summary,
+      sync
+    };
+  }
+
+  gradeReview(date: string, cardId: string, grade: Card["difficulty"]) {
+    assertValidDate(date);
+    const card = this.repo.getCardById(cardId);
+    if (!card) {
+      throw new Error(`Card not found: ${cardId}`);
+    }
+    if (card.nextReviewAt > date) {
+      throw new Error(`Card ${cardId} is not due on ${date}. Next review date is ${card.nextReviewAt}.`);
+    }
+
+    const nextStage = advanceStage(card.reviewStage, grade);
+    const nextReviewAt = scheduleNextReview(date, nextStage);
+    this.repo.recordReview({
+      cardId,
+      reviewedOn: date,
+      previousStage: card.reviewStage,
+      nextStage,
+      grade,
+      previousNextReviewAt: card.nextReviewAt,
+      nextReviewAt,
+      recordedAt: nowIso()
+    });
+
+    return {
+      cardId,
+      grade,
+      nextStage,
+      nextReviewAt,
+      history: this.repo.listReviewHistory(cardId)
+    };
+  }
+
+  async sync(date: string, dryRun: boolean): Promise<SyncReport> {
+    assertValidDate(date);
+    const items = this.repo.listSyncCandidates(date);
+
+    if (dryRun) {
+      return { status: "dry_run", items };
+    }
+
+    if (!this.notionSync) {
+      return { status: "not_configured", items };
+    }
+
+    const results: SyncReport["items"] = [];
+    let failed = false;
+
+    await this.notionSync.validateSchemas();
+
+    for (const candidate of items) {
+      try {
+        let syncResult;
+        if (candidate.entityType === "daily_summary") {
+          syncResult = await this.notionSync.syncDailySummary(candidate.payload as DailySummary, candidate.remoteId);
+        } else {
+          syncResult = await this.notionSync.syncCard(candidate.payload as Card, candidate.remoteId);
+        }
+        this.repo.markSyncSuccess(candidate.entityType, candidate.entityId, syncResult.remoteId);
+        results.push({ ...candidate, remoteId: syncResult.remoteId, result: "success" });
+      } catch (error) {
+        failed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
+        results.push({ ...candidate, result: "failed", error: message });
+      }
+    }
+
+    await this.writer.write("sync", `${date}.json`, {
+      status: failed ? "failed" : "success",
+      items: results
+    });
+
+    return {
+      status: failed ? "failed" : "success",
+      items: results
+    };
+  }
+}

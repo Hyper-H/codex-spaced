@@ -42,6 +42,7 @@ export interface LearningExtraction {
 
 export interface Card {
   cardId: string;
+  canonicalKey: string;
   question: string;
   answer: string;
   keyPoints: string[];
@@ -72,7 +73,7 @@ export interface DailyRunResult {
   threadsCollected: number;
   extractionsGenerated: number;
   cardsGenerated: number;
-  summary: DailySummary;
+  summary: DailySummary | null;
 }
 
 export interface ReviewQueue {
@@ -89,9 +90,17 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function stableCardId(sourceThreadId: string, question: string): string {
+export function canonicalizeText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ");
+}
+
+export function stableCardId(question: string): string {
   const digest = createHash("sha1")
-    .update(`${sourceThreadId}:${question}`)
+    .update(canonicalizeText(question))
     .digest("hex")
     .slice(0, 12);
   return `card_${digest}`;
@@ -100,6 +109,18 @@ export function stableCardId(sourceThreadId: string, question: string): string {
 export function assertValidDate(date: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`Invalid date: ${date}. Expected YYYY-MM-DD.`);
+  }
+
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new Error(`Invalid calendar date: ${date}.`);
+  }
+}
+
+export function assertValidTimestamp(timestamp: string): void {
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Invalid timestamp: ${timestamp}.`);
   }
 }
 

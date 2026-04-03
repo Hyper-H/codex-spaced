@@ -4,8 +4,11 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-export function summarizeDay(date: string, extractions: LearningExtraction[]): DailySummary {
+export function summarizeDay(date: string, extractions: LearningExtraction[]): DailySummary | null {
   const retained = extractions.filter((extraction) => extraction.worthRecording);
+  if (retained.length === 0) {
+    return null;
+  }
   const topics = unique(retained.flatMap((extraction) => extraction.tags)).slice(0, 8);
   const keyLearnings = unique(retained.flatMap((extraction) => extraction.learnedPoints)).slice(0, 6);
   const problemsSolved = retained.map((extraction) => extraction.problem).slice(0, 6);
@@ -21,10 +24,7 @@ export function summarizeDay(date: string, extractions: LearningExtraction[]): D
   return {
     date,
     title: `Daily Learning Log - ${date}`,
-    summary:
-      retained.length > 0
-        ? `Captured ${retained.length} high-value learning threads across ${Math.max(topics.length, 1)} topic areas.`
-        : "No high-value learning threads were identified for this date.",
+    summary: `Captured ${retained.length} high-value learning threads across ${Math.max(topics.length, 1)} topic areas.`,
     topics,
     keyLearnings,
     problemsSolved,

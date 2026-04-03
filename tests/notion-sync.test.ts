@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-source.js";
+import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
+import { ArtifactWriter, NotionSyncAdapter, SyncResult } from "../src/core/contracts.js";
+import { Card, DailySummary } from "../src/core/domain.js";
+import { runDailyPipeline } from "../src/core/pipeline.js";
+import { RecallApp } from "../src/host/app.js";
+
+class MemoryWriter implements ArtifactWriter {
+  async write(): Promise<void> {}
+}
+
+class SuccessfulSyncAdapter implements NotionSyncAdapter {
+  public validated = false;
+
+  async validateSchemas(): Promise<void> {
+    this.validated = true;
+  }
+
+  async syncDailySummary(summary: DailySummary): Promise<SyncResult> {
+    return { remoteId: `daily-${summary.date}` };
+  }
+
+  async syncCard(card: Card): Promise<SyncResult> {
+    return { remoteId: `card-${card.cardId}` };
+  }
+}
+
+class FailingSyncAdapter extends SuccessfulSyncAdapter {
+  override async syncCard(): Promise<SyncResult> {
+    throw new Error("sync failed");
+  }
+}
+
+test("sync marks success with remote ids", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const syncAdapter = new SuccessfulSyncAdapter();
+  const app = new RecallApp(source, repo, writer, syncAdapter);
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "success");
+    assert.equal(syncAdapter.validated, true);
+
+    const state = repo.getSyncState("daily_summary", "2026-04-03");
+    assert.equal(state?.status, "success");
+    assert.match(state?.remoteId ?? "", /^daily-/);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("sync marks failures with retry metadata", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-fail-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const app = new RecallApp(source, repo, writer, new FailingSyncAdapter());
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "failed");
+
+    const failedItem = report.items.find((item) => item.entityType === "card");
+    assert.equal(failedItem?.result, "failed");
+    const state = repo.getSyncState("card", failedItem?.entityId ?? "");
+    assert.equal(state?.status, "failed");
+    assert.equal(state?.retryCount, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

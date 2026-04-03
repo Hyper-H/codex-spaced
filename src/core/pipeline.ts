@@ -1,113 +1,105 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
-import { Card, DailyRunResult, LearningExtraction, ReviewQueue, Thread, assertValidDate } from "./domain.js";
-import { extractLearning } from "./extractor.js";
 import { generateCards } from "./cards.js";
+import { DailyPipelineOptions, DailyPipelineResult, RecallRepository, ReviewQueueResult, ThreadSource, ArtifactWriter } from "./contracts.js";
+import { assertValidDate } from "./domain.js";
+import { extractLearning } from "./extractor.js";
 import { dueCards } from "./scheduler.js";
 import { summarizeDay } from "./summarizer.js";
-import { normalizeThreads, readRawExport } from "../adapters/codex-source/file-source.js";
-
-export interface PipelineOptions {
-  date: string;
-  inputPath: string;
-  outputDir: string;
-  dryRun: boolean;
-}
-
-async function writeJsonArtifact(outputPath: string, payload: unknown): Promise<void> {
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, JSON.stringify(payload, null, 2));
-}
 
 export async function collectThreads(
-  repo: SqliteRepository,
-  options: PipelineOptions
-): Promise<Thread[]> {
+  source: ThreadSource,
+  repo: RecallRepository,
+  writer: ArtifactWriter,
+  options: DailyPipelineOptions
+) {
   assertValidDate(options.date);
-  const rawThreads = await readRawExport(options.inputPath);
-  const normalizedThreads = normalizeThreads(rawThreads, options.date);
+  const threads = await source.collectByDate(options.date, options.limit);
 
   if (!options.dryRun) {
-    repo.upsertThreads(normalizedThreads);
-    await writeJsonArtifact(
-      resolve(options.outputDir, "raw", `${options.date}.json`),
-      normalizedThreads
-    );
+    repo.upsertThreads(threads);
+    await writer.write("raw", `${options.date}.json`, threads);
   }
 
-  return normalizedThreads;
+  return threads;
 }
 
 export async function extractThreads(
-  repo: SqliteRepository,
-  options: PipelineOptions
-): Promise<LearningExtraction[]> {
+  repo: RecallRepository,
+  writer: ArtifactWriter,
+  options: DailyPipelineOptions
+) {
   assertValidDate(options.date);
-  const threads = repo.listUnextractedThreadsByDate(options.date);
-  const extractions = threads.map((thread) => extractLearning(thread));
+  const threads = options.force
+    ? repo.listThreadsByDate(options.date)
+    : repo.listUnextractedThreadsByDate(options.date);
+  const selected = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
+  const extractions = selected.map((thread) => extractLearning(thread));
 
   if (!options.dryRun && extractions.length > 0) {
     repo.saveExtractions(extractions);
-    await writeJsonArtifact(
-      resolve(options.outputDir, "extracted", `${options.date}.json`),
-      extractions
-    );
+    await writer.write("extracted", `${options.date}.json`, extractions);
   }
 
   return extractions;
 }
 
-export async function summarizeThreads(repo: SqliteRepository, options: PipelineOptions) {
+export async function summarizeThreads(
+  repo: RecallRepository,
+  writer: ArtifactWriter,
+  options: DailyPipelineOptions
+) {
   assertValidDate(options.date);
   const extractions = repo.listExtractionsByDate(options.date);
   const summary = summarizeDay(options.date, extractions);
 
-  if (!options.dryRun) {
+  if (!options.dryRun && summary) {
     repo.saveDailySummary(summary);
-    await writeJsonArtifact(
-      resolve(options.outputDir, "summaries", `${options.date}.json`),
-      summary
-    );
+    await writer.write("summaries", `${options.date}.json`, summary);
   }
 
   return summary;
 }
 
-export async function generateReviewCards(repo: SqliteRepository, options: PipelineOptions): Promise<Card[]> {
+export async function generateReviewCards(
+  repo: RecallRepository,
+  writer: ArtifactWriter,
+  options: DailyPipelineOptions
+) {
   assertValidDate(options.date);
-  const extractions = repo.listExtractionsByDate(options.date);
-  const cards = generateCards(extractions);
+  const cards = generateCards(repo.listExtractionsByDate(options.date));
 
   if (!options.dryRun && cards.length > 0) {
     repo.saveCards(cards);
-    await writeJsonArtifact(resolve(options.outputDir, "cards", `${options.date}.json`), cards);
+    await writer.write("cards", `${options.date}.json`, cards);
   }
 
   return cards;
 }
 
-export async function runDaily(repo: SqliteRepository, options: PipelineOptions): Promise<DailyRunResult> {
-  const threads = await collectThreads(repo, options);
-  const extractions = await extractThreads(repo, options);
-  const summary = await summarizeThreads(repo, options);
-  const cards = await generateReviewCards(repo, options);
+export async function runDailyPipeline(
+  source: ThreadSource,
+  repo: RecallRepository,
+  writer: ArtifactWriter,
+  options: DailyPipelineOptions
+): Promise<DailyPipelineResult> {
+  const threads = await collectThreads(source, repo, writer, options);
+  const extractions = await extractThreads(repo, writer, options);
+  const summary = await summarizeThreads(repo, writer, options);
+  const cards = await generateReviewCards(repo, writer, options);
 
   return {
-    threadsCollected: threads.length,
-    extractionsGenerated: extractions.length,
-    cardsGenerated: cards.length,
-    summary
+    threads,
+    extractions,
+    summary,
+    cards
   };
 }
 
-export function buildReviewQueue(repo: SqliteRepository, date: string): ReviewQueue {
+export function buildReviewQueue(repo: RecallRepository, date: string): ReviewQueueResult {
   assertValidDate(date);
-  const cards = dueCards(repo.listDueCards(date), date);
 
   return {
     date,
-    dueCards: cards,
+    dueCards: dueCards(repo.listDueCards(date), date),
     generatedAt: new Date().toISOString()
   };
 }

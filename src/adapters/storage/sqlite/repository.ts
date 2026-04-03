@@ -1,11 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
+import { RecallRepository, ReviewHistoryEntry, SyncCandidate, SyncState } from "../../../core/contracts.js";
 import { Card, DailySummary, LearningExtraction, Thread, nowIso } from "../../../core/domain.js";
-
-interface SyncPreviewItem {
-  entityType: "daily_summary" | "card";
-  entityId: string;
-  payload: unknown;
-}
 
 function toJson(value: unknown): string {
   return JSON.stringify(value);
@@ -15,7 +10,7 @@ function fromJson<T>(value: string): T {
   return JSON.parse(value) as T;
 }
 
-export class SqliteRepository {
+export class SqliteRepository implements RecallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
   upsertThreads(threads: Thread[]): number {
@@ -54,15 +49,7 @@ export class SqliteRepository {
       WHERE date = ?
       ORDER BY created_at ASC
     `);
-
-    return statement.all(date).map((row) => ({
-      threadId: String(row.thread_id),
-      title: String(row.title),
-      createdAt: String(row.created_at),
-      date: String(row.date),
-      source: String(row.source),
-      messages: fromJson(String(row.messages_json))
-    }));
+    return statement.all(date).map((row) => this.mapThreadRow(row));
   }
 
   listUnextractedThreadsByDate(date: string): Thread[] {
@@ -72,15 +59,7 @@ export class SqliteRepository {
       WHERE date = ? AND extracted_at IS NULL
       ORDER BY created_at ASC
     `);
-
-    return statement.all(date).map((row) => ({
-      threadId: String(row.thread_id),
-      title: String(row.title),
-      createdAt: String(row.created_at),
-      date: String(row.date),
-      source: String(row.source),
-      messages: fromJson(String(row.messages_json))
-    }));
+    return statement.all(date).map((row) => this.mapThreadRow(row));
   }
 
   saveExtractions(extractions: LearningExtraction[]): number {
@@ -164,14 +143,16 @@ export class SqliteRepository {
   }
 
   saveCards(cards: Card[]): number {
-    const statement = this.db.prepare(`
+    const insertStatement = this.db.prepare(`
       INSERT INTO cards (
-        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
         first_learned_at, review_stage, last_reviewed_at, next_review_at,
         difficulty, status, created_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(card_id) DO UPDATE SET
+        canonical_key = excluded.canonical_key,
+        question = excluded.question,
         answer = excluded.answer,
         key_points_json = excluded.key_points_json,
         tags_json = excluded.tags_json,
@@ -181,25 +162,53 @@ export class SqliteRepository {
         difficulty = excluded.difficulty,
         status = excluded.status
     `);
+    const updateExistingByCanonicalKey = this.db.prepare(`
+      UPDATE cards
+      SET question = ?,
+          answer = ?,
+          key_points_json = ?,
+          tags_json = ?,
+          status = ?,
+          source_thread_id = COALESCE(source_thread_id, ?)
+      WHERE canonical_key = ?
+    `);
+    const existingByCanonicalKey = this.db.prepare(`
+      SELECT card_id FROM cards WHERE canonical_key = ?
+    `);
     let written = 0;
 
     for (const card of cards) {
-      statement.run(
-        card.cardId,
-        card.question,
-        card.answer,
-        toJson(card.keyPoints),
-        toJson(card.tags),
-        card.sourceThreadId,
-        card.firstLearnedAt,
-        card.reviewStage,
-        card.lastReviewedAt,
-        card.nextReviewAt,
-        card.difficulty,
-        card.status,
-        nowIso()
-      );
-      this.markSyncPending("card", card.cardId);
+      const existing = existingByCanonicalKey.get(card.canonicalKey);
+      if (existing) {
+        updateExistingByCanonicalKey.run(
+          card.question,
+          card.answer,
+          toJson(card.keyPoints),
+          toJson(card.tags),
+          card.status,
+          card.sourceThreadId,
+          card.canonicalKey
+        );
+        this.markSyncPending("card", String(existing.card_id));
+      } else {
+        insertStatement.run(
+          card.cardId,
+          card.canonicalKey,
+          card.question,
+          card.answer,
+          toJson(card.keyPoints),
+          toJson(card.tags),
+          card.sourceThreadId,
+          card.firstLearnedAt,
+          card.reviewStage,
+          card.lastReviewedAt,
+          card.nextReviewAt,
+          card.difficulty,
+          card.status,
+          nowIso()
+        );
+        this.markSyncPending("card", card.cardId);
+      }
       written += 1;
     }
 
@@ -208,42 +217,216 @@ export class SqliteRepository {
 
   listCardsByDate(date: string): Card[] {
     const statement = this.db.prepare(`
-      SELECT card_id, question, answer, key_points_json, tags_json, source_thread_id,
+      SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
              difficulty, status
       FROM cards
       WHERE first_learned_at = ?
       ORDER BY question ASC
     `);
-
-    return statement.all(date).map((row) => ({
-      cardId: String(row.card_id),
-      question: String(row.question),
-      answer: String(row.answer),
-      keyPoints: fromJson(String(row.key_points_json)),
-      tags: fromJson(String(row.tags_json)),
-      sourceThreadId: String(row.source_thread_id),
-      firstLearnedAt: String(row.first_learned_at),
-      reviewStage: Number(row.review_stage),
-      lastReviewedAt: row.last_reviewed_at ? String(row.last_reviewed_at) : null,
-      nextReviewAt: String(row.next_review_at),
-      difficulty: String(row.difficulty) as Card["difficulty"],
-      status: String(row.status) as Card["status"]
-    }));
+    return statement.all(date).map((row) => this.mapCardRow(row));
   }
 
   listDueCards(date: string): Card[] {
     const statement = this.db.prepare(`
-      SELECT card_id, question, answer, key_points_json, tags_json, source_thread_id,
+      SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
              difficulty, status
       FROM cards
       WHERE status = 'active' AND next_review_at <= ?
       ORDER BY next_review_at ASC, question ASC
     `);
+    return statement.all(date).map((row) => this.mapCardRow(row));
+  }
 
-    return statement.all(date).map((row) => ({
+  getCardById(cardId: string): Card | null {
+    const statement = this.db.prepare(`
+      SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             first_learned_at, review_stage, last_reviewed_at, next_review_at,
+             difficulty, status
+      FROM cards
+      WHERE card_id = ?
+    `);
+    const row = statement.get(cardId);
+    return row ? this.mapCardRow(row) : null;
+  }
+
+  recordReview(entry: ReviewHistoryEntry): void {
+    const insertHistory = this.db.prepare(`
+      INSERT INTO review_history (
+        card_id, reviewed_on, previous_stage, next_stage, grade,
+        previous_next_review_at, next_review_at, recorded_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const updateCard = this.db.prepare(`
+      UPDATE cards
+      SET review_stage = ?, next_review_at = ?, difficulty = ?, last_reviewed_at = ?
+      WHERE card_id = ?
+    `);
+
+    insertHistory.run(
+      entry.cardId,
+      entry.reviewedOn,
+      entry.previousStage,
+      entry.nextStage,
+      entry.grade,
+      entry.previousNextReviewAt,
+      entry.nextReviewAt,
+      entry.recordedAt
+    );
+    updateCard.run(entry.nextStage, entry.nextReviewAt, entry.grade, entry.reviewedOn, entry.cardId);
+    this.markSyncPending("card", entry.cardId);
+  }
+
+  listReviewHistory(cardId: string): ReviewHistoryEntry[] {
+    const statement = this.db.prepare(`
+      SELECT card_id, reviewed_on, previous_stage, next_stage, grade,
+             previous_next_review_at, next_review_at, recorded_at
+      FROM review_history
+      WHERE card_id = ?
+      ORDER BY review_id ASC
+    `);
+
+    return statement.all(cardId).map((row) => ({
       cardId: String(row.card_id),
+      reviewedOn: String(row.reviewed_on),
+      previousStage: Number(row.previous_stage),
+      nextStage: Number(row.next_stage),
+      grade: String(row.grade) as Card["difficulty"],
+      previousNextReviewAt: String(row.previous_next_review_at),
+      nextReviewAt: String(row.next_review_at),
+      recordedAt: String(row.recorded_at)
+    }));
+  }
+
+  listSyncCandidates(date: string): SyncCandidate[] {
+    const candidates: SyncCandidate[] = [];
+    const summary = this.getDailySummary(date);
+    if (summary) {
+      const syncState = this.getSyncState("daily_summary", summary.date);
+      candidates.push({
+        entityType: "daily_summary",
+        entityId: summary.date,
+        remoteId: syncState?.remoteId ?? null,
+        payload: summary
+      });
+    }
+
+    for (const card of this.listCardsByDate(date)) {
+      const syncState = this.getSyncState("card", card.cardId);
+      candidates.push({
+        entityType: "card",
+        entityId: card.cardId,
+        remoteId: syncState?.remoteId ?? null,
+        payload: card
+      });
+    }
+
+    return candidates;
+  }
+
+  getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null {
+    const statement = this.db.prepare(`
+      SELECT entity_type, entity_id, status, remote_id, retry_count, last_attempt_at,
+             last_success_at, last_error
+      FROM sync_state
+      WHERE entity_type = ? AND entity_id = ?
+    `);
+    const row = statement.get(entityType, entityId);
+    if (!row) {
+      return null;
+    }
+
+    return {
+      entityType: String(row.entity_type) as SyncState["entityType"],
+      entityId: String(row.entity_id),
+      status: String(row.status) as SyncState["status"],
+      remoteId: row.remote_id ? String(row.remote_id) : null,
+      retryCount: Number(row.retry_count),
+      lastAttemptAt: row.last_attempt_at ? String(row.last_attempt_at) : null,
+      lastSuccessAt: row.last_success_at ? String(row.last_success_at) : null,
+      lastError: row.last_error ? String(row.last_error) : null
+    };
+  }
+
+  markSyncPending(entityType: "daily_summary" | "card", entityId: string): void {
+    const current = this.getSyncState(entityType, entityId);
+    const statement = this.db.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES (?, ?, 'pending', ?, ?, NULL, NULL, NULL, ?)
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+        status = 'pending',
+        remote_id = excluded.remote_id,
+        retry_count = excluded.retry_count,
+        last_error = NULL,
+        updated_at = excluded.updated_at
+    `);
+    statement.run(entityType, entityId, current?.remoteId ?? null, current?.retryCount ?? 0, nowIso());
+  }
+
+  markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void {
+    const statement = this.db.prepare(`
+      UPDATE sync_state
+      SET status = 'success',
+          remote_id = ?,
+          last_attempt_at = ?,
+          last_success_at = ?,
+          last_error = NULL,
+          updated_at = ?
+      WHERE entity_type = ? AND entity_id = ?
+    `);
+    const timestamp = nowIso();
+    statement.run(remoteId, timestamp, timestamp, timestamp, entityType, entityId);
+  }
+
+  markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void {
+    const current = this.getSyncState(entityType, entityId);
+    const statement = this.db.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES (?, ?, 'failed', ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+        status = 'failed',
+        remote_id = excluded.remote_id,
+        retry_count = excluded.retry_count,
+        last_attempt_at = excluded.last_attempt_at,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at
+    `);
+    const timestamp = nowIso();
+    statement.run(
+      entityType,
+      entityId,
+      current?.remoteId ?? null,
+      (current?.retryCount ?? 0) + 1,
+      timestamp,
+      current?.lastSuccessAt ?? null,
+      error,
+      timestamp
+    );
+  }
+
+  private mapThreadRow(row: Record<string, unknown>): Thread {
+    return {
+      threadId: String(row.thread_id),
+      title: String(row.title),
+      createdAt: String(row.created_at),
+      date: String(row.date),
+      source: String(row.source),
+      messages: fromJson(String(row.messages_json))
+    };
+  }
+
+  private mapCardRow(row: Record<string, unknown>): Card {
+    return {
+      cardId: String(row.card_id),
+      canonicalKey: String(row.canonical_key),
       question: String(row.question),
       answer: String(row.answer),
       keyPoints: fromJson(String(row.key_points_json)),
@@ -255,52 +438,6 @@ export class SqliteRepository {
       nextReviewAt: String(row.next_review_at),
       difficulty: String(row.difficulty) as Card["difficulty"],
       status: String(row.status) as Card["status"]
-    }));
-  }
-
-  gradeCard(cardId: string, reviewStage: number, nextReviewAt: string, grade: Card["difficulty"]): void {
-    const statement = this.db.prepare(`
-      UPDATE cards
-      SET review_stage = ?, next_review_at = ?, difficulty = ?, last_reviewed_at = ?
-      WHERE card_id = ?
-    `);
-    statement.run(reviewStage, nextReviewAt, grade, nowIso(), cardId);
-    this.markSyncPending("card", cardId);
-  }
-
-  buildSyncPreview(date: string): SyncPreviewItem[] {
-    const summary = this.getDailySummary(date);
-    const cards = this.listCardsByDate(date);
-    const preview: SyncPreviewItem[] = [];
-
-    if (summary) {
-      preview.push({
-        entityType: "daily_summary",
-        entityId: summary.date,
-        payload: summary
-      });
-    }
-
-    for (const card of cards) {
-      preview.push({
-        entityType: "card",
-        entityId: card.cardId,
-        payload: card
-      });
-    }
-
-    return preview;
-  }
-
-  private markSyncPending(entityType: "daily_summary" | "card", entityId: string): void {
-    const statement = this.db.prepare(`
-      INSERT INTO sync_state (entity_type, entity_id, status, last_error, updated_at)
-      VALUES (?, ?, 'pending', NULL, ?)
-      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
-        status = 'pending',
-        last_error = NULL,
-        updated_at = excluded.updated_at
-    `);
-    statement.run(entityType, entityId, nowIso());
+    };
   }
 }
