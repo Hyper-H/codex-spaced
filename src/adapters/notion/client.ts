@@ -2,7 +2,7 @@ import { Card, DailySummary } from "../../core/domain.js";
 import { NotionSyncAdapter, SyncResult } from "../../core/contracts.js";
 
 interface NotionDatabaseResponse {
-  properties?: Record<string, { type?: string }>;
+  properties?: Record<string, { type?: string; status?: { options?: Array<{ name?: string }> } }>;
 }
 
 interface NotionPageResponse {
@@ -118,6 +118,15 @@ export class NotionAdapter implements NotionSyncAdapter {
       .map(([property, expectedType]) => `${property}=>${expectedType}`);
     if (wrongTypes.length > 0) {
       throw new Error(`Notion database ${databaseId} has incorrect property types: ${wrongTypes.join(", ")}`);
+    }
+
+    const statusProperty = properties.Status;
+    if (requiredProperties.Status === "status") {
+      const statusOptions = new Set((statusProperty?.status?.options ?? []).map((option) => option.name).filter(Boolean));
+      const missingStatuses = ["Active", "Suspended"].filter((name) => !statusOptions.has(name));
+      if (missingStatuses.length > 0) {
+        throw new Error(`Notion database ${databaseId} is missing required status options: ${missingStatuses.join(", ")}`);
+      }
     }
   }
 

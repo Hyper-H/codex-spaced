@@ -192,19 +192,45 @@ export class SqliteRepository implements RecallRepository {
           existingCard && existingCard.lastReviewedAt === null && existingCard.reviewStage === 0
             ? scheduleNextReview(mergedFirstLearnedAt, 0)
             : existingCard?.nextReviewAt ?? card.nextReviewAt;
-        updateExistingByCanonicalKey.run(
-          card.question,
-          card.answer,
-          toJson(card.keyPoints),
-          toJson(card.tags),
-          mergedFirstLearnedAt,
-          mergedNextReviewAt,
-          card.status,
-          card.sourceThreadId,
-          card.canonicalKey
-        );
-        this.markSyncPending("card", String(existing.card_id));
+        const shouldUpdate =
+          !existingCard ||
+          existingCard.question !== card.question ||
+          existingCard.answer !== card.answer ||
+          toJson(existingCard.keyPoints) !== toJson(card.keyPoints) ||
+          toJson(existingCard.tags) !== toJson(card.tags) ||
+          existingCard.firstLearnedAt !== mergedFirstLearnedAt ||
+          existingCard.nextReviewAt !== mergedNextReviewAt ||
+          existingCard.status !== card.status;
+        if (shouldUpdate) {
+          updateExistingByCanonicalKey.run(
+            card.question,
+            card.answer,
+            toJson(card.keyPoints),
+            toJson(card.tags),
+            mergedFirstLearnedAt,
+            mergedNextReviewAt,
+            card.status,
+            card.sourceThreadId,
+            card.canonicalKey
+          );
+          this.markSyncPending("card", String(existing.card_id));
+        }
       } else {
+        const existingById = this.getCardById(card.cardId);
+        if (
+          existingById &&
+          existingById.question === card.question &&
+          existingById.answer === card.answer &&
+          toJson(existingById.keyPoints) === toJson(card.keyPoints) &&
+          toJson(existingById.tags) === toJson(card.tags) &&
+          existingById.firstLearnedAt === card.firstLearnedAt &&
+          existingById.nextReviewAt === card.nextReviewAt &&
+          existingById.status === card.status
+        ) {
+          written += 1;
+          continue;
+        }
+
         insertStatement.run(
           card.cardId,
           card.canonicalKey,

@@ -44,7 +44,7 @@ test("NotionAdapter validates required schemas", async () => {
           "Last Reviewed At": { type: "date" },
           "Next Review At": { type: "date" },
           Difficulty: { type: "select" },
-          Status: { type: "status" }
+          Status: { type: "status", status: { options: [{ name: "Active" }, { name: "Suspended" }] } }
         }
       });
     }
@@ -82,7 +82,7 @@ test("NotionAdapter emits POST and PATCH request shapes", async () => {
             "Last Reviewed At": { type: "date" },
             "Next Review At": { type: "date" },
             Difficulty: { type: "select" },
-            Status: { type: "status" }
+            Status: { type: "status", status: { options: [{ name: "Active" }, { name: "Suspended" }] } }
           }
         });
       }
@@ -176,4 +176,46 @@ test("NotionAdapter rejects incorrect property types during schema validation", 
   });
 
   await assert.rejects(() => adapter.validateSchemas(), /incorrect property types/);
+});
+
+test("NotionAdapter rejects missing required status option names", async () => {
+  const adapter = new NotionAdapter({
+    apiKey: "test",
+    dailyDatabaseId: "daily-db",
+    cardsDatabaseId: "cards-db",
+    fetchImpl: async (url) => {
+      if (String(url).includes("daily-db")) {
+        return okJson({
+          properties: {
+            Title: { type: "title" },
+            Date: { type: "date" },
+            Summary: { type: "rich_text" },
+            Topics: { type: "multi_select" },
+            "Key Learnings": { type: "rich_text" },
+            "Threads Count": { type: "number" },
+            "Generated At": { type: "date" }
+          }
+        });
+      }
+
+      return okJson({
+        properties: {
+          Title: { type: "title" },
+          Question: { type: "rich_text" },
+          Answer: { type: "rich_text" },
+          "Key Points": { type: "rich_text" },
+          Tags: { type: "multi_select" },
+          "Source Thread ID": { type: "rich_text" },
+          "Source Date": { type: "date" },
+          "Review Stage": { type: "number" },
+          "Last Reviewed At": { type: "date" },
+          "Next Review At": { type: "date" },
+          Difficulty: { type: "select" },
+          Status: { type: "status", status: { options: [{ name: "Not started" }, { name: "Done" }] } }
+        }
+      });
+    }
+  });
+
+  await assert.rejects(() => adapter.validateSchemas(), /missing required status options/);
 });

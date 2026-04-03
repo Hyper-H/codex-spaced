@@ -252,3 +252,36 @@ test("empty sync batches short-circuit before schema validation", async () => {
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("no-op daily reruns do not re-queue unchanged cards", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-noop-rerun-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const app = new RecallApp(source, repo, writer, new SuccessfulSyncAdapter());
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    await app.sync("2026-04-03", false);
+    assert.equal(repo.listSyncCandidates("2026-04-03").length, 0);
+
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "card").length, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

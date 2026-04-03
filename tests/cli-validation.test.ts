@@ -124,13 +124,13 @@ test("executeCli normalizes padded thread identifiers and titles", async () => {
       fixturePath,
       JSON.stringify([
         {
-          id: "  t_space  ",
+          id: "  t_space_1  ",
           title: "  First Title  ",
           createdAt: "2026-04-03T10:30:00+08:00",
           messages: [{ role: "user", content: "hello" }]
         },
         {
-          id: "t_space",
+          id: "t_space_2",
           title: "First Title",
           createdAt: "2026-04-03T10:35:00+08:00",
           messages: [{ role: "assistant", content: "world" }]
@@ -142,9 +142,42 @@ test("executeCli normalizes padded thread identifiers and titles", async () => {
     assert.deepEqual(
       dryRun.map((thread) => ({ thread_id: thread.thread_id, title: thread.title })),
       [
-        { thread_id: "t_space", title: "First Title" },
-        { thread_id: "t_space", title: "First Title" }
+        { thread_id: "t_space_1", title: "First Title" },
+        { thread_id: "t_space_2", title: "First Title" }
       ]
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("executeCli rejects normalized thread id collisions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-collision-"));
+  const fixturePath = join(workspace, "collision.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "  t_same  ",
+          title: "First",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        },
+        {
+          id: "t_same",
+          title: "Second",
+          createdAt: "2026-04-03T11:30:00+08:00",
+          messages: [{ role: "assistant", content: "world" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath], process.env),
+      /Duplicate normalized thread_id/
     );
   } finally {
     await rm(workspace, { recursive: true, force: true });

@@ -68,7 +68,7 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
 }
 
 export function normalizeThreads(rawThreads: RawExportThread[], targetDate: string): Thread[] {
-  return rawThreads
+  const threads = rawThreads
     .map((thread) => ({
       threadId: thread.id,
       title: thread.title,
@@ -78,4 +78,14 @@ export function normalizeThreads(rawThreads: RawExportThread[], targetDate: stri
       source: thread.source ?? "codex-export"
     }))
     .filter((thread) => thread.date === targetDate);
+  const seen = new Set<string>();
+
+  for (const thread of threads) {
+    if (seen.has(thread.threadId)) {
+      throw new Error(`Duplicate normalized thread_id detected for ${thread.threadId}.`);
+    }
+    seen.add(thread.threadId);
+  }
+
+  return threads;
 }
