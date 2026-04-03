@@ -37,7 +37,9 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
     const thread = item as Partial<RawExportThread>;
     if (
       typeof thread.id !== "string" ||
+      thread.id.trim().length === 0 ||
       typeof thread.title !== "string" ||
+      thread.title.trim().length === 0 ||
       typeof thread.createdAt !== "string" ||
       !Array.isArray(thread.messages)
     ) {
@@ -53,8 +55,8 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
       messages: thread.messages
     };
 
-    if (typeof thread.source === "string" && thread.source.length > 0) {
-      normalized.source = thread.source;
+    if (typeof thread.source === "string" && thread.source.trim().length > 0) {
+      normalized.source = thread.source.trim();
     } else if (thread.source !== undefined) {
       throw new Error(`Thread at index ${index} has an invalid source field.`);
     }

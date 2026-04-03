@@ -5,6 +5,7 @@ import { writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { executeCli } from "../src/host/cli.js";
+import { CliExecutionError, serializeCliError } from "../src/host/errors.js";
 
 test("executeCli rejects missing or invalid dates", async () => {
   await assert.rejects(() => executeCli(["collect"]), /Missing required flag --date/);
@@ -65,6 +66,33 @@ test("executeCli rejects malformed top-level thread fields", async () => {
   }
 });
 
+test("executeCli rejects empty required thread strings", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-empty-"));
+  const fixturePath = join(workspace, "bad-empty.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "",
+          title: "   ",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath]),
+      /missing required fields/
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli emits structured debug diagnostics", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-"));
   const dbPath = join(workspace, "test.db");
@@ -81,6 +109,43 @@ test("executeCli emits structured debug diagnostics", async () => {
     assert.equal(result.debug.command, "collect");
     assert.equal(result.debug.threads_collected, 3);
     assert.match(result.debug.db_path, /test\.db$/);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("executeCli failure diagnostics preserve command and stage context", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-fail-"));
+  const fixturePath = join(workspace, "bad-fixture.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "",
+          title: "bad",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      async () => {
+        try {
+          await executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--debug"]);
+        } catch (error) {
+          const diagnostic = serializeCliError(error, ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--debug"]);
+          assert.equal(diagnostic.debug.command, "collect");
+          assert.equal(diagnostic.debug.stage, "collect");
+          assert.match(diagnostic.debug.inputPath ?? "", /bad-fixture\.json$/);
+          throw error;
+        }
+      },
+      (error) => error instanceof CliExecutionError
+    );
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

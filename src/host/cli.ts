@@ -2,6 +2,7 @@ import { Card, DailySummary, assertValidDate } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
 import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewQueue, serializeSummary, serializeThread } from "./serializers.js";
 import { pathToFileURL } from "node:url";
+import { CliExecutionError, serializeCliError } from "./errors.js";
 
 interface ParsedArgs {
   positional: string[];
@@ -184,21 +185,25 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     force: pipelineOptions.force,
     ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
   };
+  let stage = command.split(" ")[0];
+  const counts: Record<string, number> = {};
 
   try {
     if (command === "collect") {
       const threads = await app.collect(pipelineOptions);
+      counts.threads_collected = threads.length;
       return withDebug(threads.map(serializeThread), debugEnabled, {
         ...debugMeta,
-        threads_collected: threads.length
+        ...counts
       });
     }
 
     if (command === "extract") {
       const extractions = await app.extract(pipelineOptions);
+      counts.extractions_generated = extractions.length;
       return withDebug(extractions.map(serializeExtraction), debugEnabled, {
         ...debugMeta,
-        extractions_generated: extractions.length
+        ...counts
       });
     }
 
@@ -211,14 +216,17 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "cards generate") {
+      stage = "cards";
       const cards = await app.cards(pipelineOptions);
+      counts.cards_generated = cards.length;
       return withDebug(cards.map(serializeCard), debugEnabled, {
         ...debugMeta,
-        cards_generated: cards.length
+        ...counts
       });
     }
 
     if (command === "review schedule") {
+      stage = "review";
       const queue = serializeReviewQueue(app.reviewQueue(date));
       return withDebug(queue, debugEnabled, {
         ...debugMeta,
@@ -227,6 +235,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "review grade") {
+      stage = "review";
       const cardId = requireStringFlag(parsed.flags, "card-id");
       const grade = requireStringFlag(parsed.flags, "grade") as Card["difficulty"];
       if (!["good", "easy", "hard", "forgot"].includes(grade)) {
@@ -256,6 +265,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "notion sync") {
+      stage = "sync";
       const report = await app.sync(date, booleanFlag(parsed.flags, "dry-run"));
       return withDebug({
         status: report.status,
@@ -278,7 +288,26 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "run daily") {
-      const result = await app.runDaily(pipelineOptions);
+      stage = "collect";
+      const threads = await app.collect(pipelineOptions);
+      counts.threads_collected = threads.length;
+      stage = "extract";
+      const extractions = await app.extract(pipelineOptions);
+      counts.extractions_generated = extractions.length;
+      stage = "summarize";
+      const summary = await app.summarize(pipelineOptions);
+      stage = "cards";
+      const cards = await app.cards(pipelineOptions);
+      counts.cards_generated = cards.length;
+      stage = "sync";
+      const sync = pipelineOptions.dryRun ? null : await app.sync(date, pipelineOptions.dryRun);
+      const result = {
+        threadsCollected: threads.length,
+        extractionsGenerated: extractions.length,
+        cardsGenerated: cards.length,
+        summary,
+        sync
+      };
       return withDebug({
         ...serializeDailyRun(result),
         sync: result.sync
@@ -295,14 +324,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           : null
       }, debugEnabled, {
         ...debugMeta,
-        threads_collected: result.threadsCollected,
-        extractions_generated: result.extractionsGenerated,
-        cards_generated: result.cardsGenerated,
+        ...counts,
         sync_status: result.sync?.status ?? null
       });
     }
 
     if (command === "run review") {
+      stage = "review";
       const queue = serializeReviewQueue(app.reviewQueue(date));
       return withDebug(queue, debugEnabled, {
         ...debugMeta,
@@ -311,6 +339,15 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     throw new Error(`Unsupported command: ${parsed.positional.join(" ")}`);
+  } catch (error) {
+    throw new CliExecutionError(
+      error instanceof Error ? error.message : String(error),
+      {
+        ...debugMeta,
+        stage: typeof stage === "string" ? stage : "unknown",
+        counts
+      }
+    );
   } finally {
     runtime.close();
   }
@@ -331,23 +368,10 @@ const isEntryPoint =
 
 if (isEntryPoint) {
   main().catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
     if (process.argv.includes("--debug")) {
-      const args = process.argv.slice(2);
-      process.stderr.write(
-        `${JSON.stringify(
-          {
-            error: message,
-            debug: {
-              command: args.slice(0, 2).join(" ").trim(),
-              argv: args
-            }
-          },
-          null,
-          2
-        )}\n`
-      );
+      process.stderr.write(`${JSON.stringify(serializeCliError(error, process.argv.slice(2)), null, 2)}\n`);
     } else {
+      const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(`${message}\n`);
     }
     process.exitCode = 1;
