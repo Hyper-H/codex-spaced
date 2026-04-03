@@ -64,6 +64,8 @@ export async function summarizeThreads(
   if (!options.dryRun && summary) {
     repo.saveDailySummary(summary);
     await writer.write("summaries", `${options.date}.json`, summary);
+  } else if (!options.dryRun && summary === null) {
+    repo.removeDailySummary(options.date);
   }
 
   return summary;

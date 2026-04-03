@@ -46,6 +46,7 @@ export interface RecallRepository {
   listExtractionsByDate(date: string): LearningExtraction[];
   saveDailySummary(summary: DailySummary): void;
   getDailySummary(date: string): DailySummary | null;
+  removeDailySummary(date: string): void;
   saveCards(cards: Card[]): number;
   removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[]): number;
   listCardsByDate(date: string): Card[];

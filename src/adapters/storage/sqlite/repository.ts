@@ -34,18 +34,33 @@ export class SqliteRepository implements RecallRepository {
           ELSE threads.extracted_at
         END
     `);
+    const deleteExtraction = this.db.prepare(`DELETE FROM learning_extractions WHERE thread_id = ?`);
     let written = 0;
 
     for (const thread of threads) {
+      const existing = this.db.prepare(`SELECT title, created_at, date, source, messages_json FROM threads WHERE thread_id = ?`).get(thread.threadId) as Record<string, unknown> | undefined;
+      const messagesJson = toJson(thread.messages);
       statement.run(
         thread.threadId,
         thread.title,
         thread.createdAt,
         thread.date,
         thread.source,
-        toJson(thread.messages),
+        messagesJson,
         nowIso()
       );
+      const changed =
+        existing &&
+        (
+          String(existing.title) !== thread.title ||
+          String(existing.created_at) !== thread.createdAt ||
+          String(existing.date) !== thread.date ||
+          String(existing.source) !== thread.source ||
+          String(existing.messages_json) !== messagesJson
+        );
+      if (changed) {
+        deleteExtraction.run(thread.threadId);
+      }
       written += 1;
     }
 
@@ -150,6 +165,11 @@ export class SqliteRepository implements RecallRepository {
     const statement = this.db.prepare(`SELECT summary_json FROM daily_summaries WHERE date = ?`);
     const row = statement.get(date);
     return row ? fromJson<DailySummary>(String(row.summary_json)) : null;
+  }
+
+  removeDailySummary(date: string): void {
+    this.db.prepare(`DELETE FROM daily_summaries WHERE date = ?`).run(date);
+    this.db.prepare(`DELETE FROM sync_state WHERE entity_type = 'daily_summary' AND entity_id = ?`).run(date);
   }
 
   saveCards(cards: Card[]): number {

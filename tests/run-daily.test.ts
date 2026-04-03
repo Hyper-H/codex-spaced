@@ -203,6 +203,7 @@ test("updating an existing thread resets extraction state", async () => {
     ]);
 
     assert.equal(repo.listUnextractedThreadsByDate("2026-04-03").length, 1);
+    assert.equal(repo.listExtractionsByDate("2026-04-03").length, 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
@@ -244,6 +245,7 @@ test("regenerating a changed thread removes obsolete cards", async () => {
       debug: false
     });
     assert.equal(repo.listCardsByDate("2026-04-03").length, 2);
+    assert.ok(repo.getDailySummary("2026-04-03"));
 
     await writeFile(
       fixturePath,
@@ -270,6 +272,34 @@ test("regenerating a changed thread removes obsolete cards", async () => {
       debug: false
     });
     assert.equal(repo.listCardsByDate("2026-04-03").length, 1);
+    assert.ok(repo.getDailySummary("2026-04-03"));
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t_oauth",
+          title: "OAuth thread",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [
+            { role: "user", content: "How should I handle callback state?" },
+            {
+              role: "assistant",
+              content: "Resolution: Renamed a local variable."
+            }
+          ]
+        }
+      ])
+    );
+
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listCardsByDate("2026-04-03").length, 0);
+    assert.equal(repo.getDailySummary("2026-04-03"), null);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

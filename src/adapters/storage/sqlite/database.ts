@@ -183,6 +183,15 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         String(authoritative.status ?? "active"),
         survivorId
       );
+      seen.set(canonicalKey, {
+        ...survivor,
+        first_learned_at: mergedFirstLearnedAt,
+        review_stage: Number(authoritative.review_stage),
+        last_reviewed_at: authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
+        next_review_at: mergedNextReviewAt,
+        difficulty: String(authoritative.difficulty ?? "good"),
+        status: String(authoritative.status ?? "active")
+      });
       moveReviewHistory.run(survivorId, cardId);
 
       const survivorSync = getSyncState.get(survivorId) as Record<string, unknown> | undefined;

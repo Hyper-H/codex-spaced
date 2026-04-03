@@ -70,6 +70,14 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run("card_dup", "Why use SQLite?", "A", "[]", "[]", "t2", "2026-04-05", 0, null, "2026-04-06", "good", "active", "2026-04-05T00:00:00.000Z");
     legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_late", "Why use SQLite?", "A", "[]", "[]", "t3", "2026-04-06", 0, null, "2026-04-07", "good", "suspended", "2026-04-06T00:00:00.000Z");
+    legacy.prepare(`
       INSERT INTO review_history (
         card_id, reviewed_on, previous_stage, next_stage, grade,
         previous_next_review_at, next_review_at, recorded_at
