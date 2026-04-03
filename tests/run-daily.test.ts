@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-source.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { RecallApp } from "../src/host/app.js";
-import { runDailyPipeline } from "../src/core/pipeline.js";
+import { collectThreads, runDailyPipeline } from "../src/core/pipeline.js";
 import { ArtifactWriter } from "../src/core/contracts.js";
 
 class MemoryWriter implements ArtifactWriter {
@@ -46,6 +46,115 @@ test("runDaily builds a local learning loop from fixture input", async () => {
     assert.equal(cardsArtifact.length, 3);
     const firstQuestion = cardsArtifact[0]?.question ?? "";
     assert.match(firstQuestion, /OAuth|SQLite/i);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("collectThreads batches through unseen threads when limit is used repeatedly", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-limit-batch-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        },
+        {
+          id: "t3",
+          title: "Thread 3",
+          createdAt: "2026-04-03T12:00:00+08:00",
+          messages: [{ role: "user", content: "three" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    const firstBatch = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 2
+    });
+    assert.deepEqual(firstBatch.map((thread) => thread.threadId), ["t1", "t2"]);
+
+    const secondBatch = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 2
+    });
+    assert.deepEqual(secondBatch.map((thread) => thread.threadId), ["t3"]);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("duplicate card merges keep the earliest learned date", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-duplicate-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_newer",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Because it helps with state.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    repo.saveCards([
+      {
+        cardId: "card_older",
+        canonicalKey: "same concept",
+        question: "Why use SQLite?",
+        answer: "Because it helps with state.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    const card = repo.getCardById("card_newer");
+    assert.equal(card?.firstLearnedAt, "2026-04-03");
+    assert.equal(card?.nextReviewAt, "2026-04-04");
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

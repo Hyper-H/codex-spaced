@@ -12,7 +12,17 @@ export async function collectThreads(
   options: DailyPipelineOptions
 ) {
   assertValidDate(options.date);
-  const threads = await source.collectByDate(options.date, options.limit);
+  const allThreads = await source.collectByDate(options.date);
+  const existingIds = options.dryRun
+    ? new Set<string>()
+    : new Set(repo.listThreadsByDate(options.date).map((existing) => existing.threadId));
+  const threads = typeof options.limit === "number"
+    ? (
+        options.dryRun
+          ? allThreads
+          : allThreads.filter((thread) => !existingIds.has(thread.threadId))
+      ).slice(0, options.limit)
+    : allThreads;
 
   if (!options.dryRun) {
     repo.upsertThreads(threads);
@@ -107,12 +117,13 @@ export async function previewDailyPipeline(
 ): Promise<DailyPipelineResult> {
   assertValidDate(options.date);
   const threads = await source.collectByDate(options.date, options.limit);
-  const extractions = threads.map((thread) => extractLearning(thread));
+  const limitedThreads = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
+  const extractions = limitedThreads.map((thread) => extractLearning(thread));
   const summary = summarizeDay(options.date, extractions);
   const cards = generateCards(extractions);
 
   return {
-    threads,
+    threads: limitedThreads,
     extractions,
     summary,
     cards

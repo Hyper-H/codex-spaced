@@ -265,3 +265,10 @@ test("early validation failures still emit structured debug context", async () =
     (error) => error instanceof CliExecutionError
   );
 });
+
+test("executeCli rejects unexpected positional tokens", async () => {
+  await assert.rejects(
+    () => executeCli(["run", "daily", "extra", "--date", "2026-04-03"], process.env),
+    /Unexpected positional arguments/
+  );
+});

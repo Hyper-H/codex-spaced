@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { RecallRepository, ReviewHistoryEntry, SyncCandidate, SyncState } from "../../../core/contracts.js";
 import { Card, DailySummary, LearningExtraction, Thread, nowIso } from "../../../core/domain.js";
+import { scheduleNextReview } from "../../../core/scheduler.js";
 
 function toJson(value: unknown): string {
   return JSON.stringify(value);
@@ -168,6 +169,8 @@ export class SqliteRepository implements RecallRepository {
           answer = ?,
           key_points_json = ?,
           tags_json = ?,
+          first_learned_at = ?,
+          next_review_at = ?,
           status = ?,
           source_thread_id = COALESCE(source_thread_id, ?)
       WHERE canonical_key = ?
@@ -180,11 +183,22 @@ export class SqliteRepository implements RecallRepository {
     for (const card of cards) {
       const existing = existingByCanonicalKey.get(card.canonicalKey);
       if (existing) {
+        const existingCard = this.getCardById(String(existing.card_id));
+        const mergedFirstLearnedAt =
+          existingCard && existingCard.firstLearnedAt < card.firstLearnedAt
+            ? existingCard.firstLearnedAt
+            : card.firstLearnedAt;
+        const mergedNextReviewAt =
+          existingCard && existingCard.lastReviewedAt === null && existingCard.reviewStage === 0
+            ? scheduleNextReview(mergedFirstLearnedAt, 0)
+            : existingCard?.nextReviewAt ?? card.nextReviewAt;
         updateExistingByCanonicalKey.run(
           card.question,
           card.answer,
           toJson(card.keyPoints),
           toJson(card.tags),
+          mergedFirstLearnedAt,
+          mergedNextReviewAt,
           card.status,
           card.sourceThreadId,
           card.canonicalKey

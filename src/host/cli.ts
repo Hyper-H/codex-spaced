@@ -23,6 +23,18 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "run review": ["date", "db", "debug", "limit"]
 };
 
+const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
+  "collect": 1,
+  "extract": 1,
+  "summarize": 1,
+  "cards generate": 2,
+  "review schedule": 2,
+  "review grade": 2,
+  "notion sync": 2,
+  "run daily": 2,
+  "run review": 2
+};
+
 function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -65,6 +77,17 @@ function assertKnownFlags(command: string, flags: ParsedArgs["flags"]): void {
   const unknown = Object.keys(flags).filter((flag) => !allowed.includes(flag));
   if (unknown.length > 0) {
     throw new Error(`Unsupported flag(s) for ${command}: ${unknown.join(", ")}`);
+  }
+}
+
+function assertPositionalShape(command: string, positional: string[]): void {
+  const expected = COMMAND_POSITIONAL_LENGTH[command];
+  if (!expected) {
+    return;
+  }
+
+  if (positional.length !== expected) {
+    throw new Error(`Unexpected positional arguments for ${command}: ${positional.slice(expected).join(" ")}`);
   }
 }
 
@@ -194,6 +217,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
   try {
     assertKnownFlags(command, parsed.flags);
+    assertPositionalShape(command, parsed.positional);
     const date = requireStringFlag(parsed.flags, "date");
     assertValidDate(date);
     const paths = defaultPaths(date, parsed.flags);
