@@ -39,6 +39,35 @@ test("executeCli rejects malformed createdAt timestamps", async () => {
   }
 });
 
+test("executeCli accepts parseable non-ISO timestamps", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-rfc2822-"));
+  const fixturePath = join(workspace, "rfc2822.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "rfc2822",
+          title: "RFC date",
+          createdAt: "Fri, 03 Apr 2026 10:30:00 +0800",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    const result = await executeCli(
+      ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--dry-run"],
+      process.env
+    ) as Array<{ thread_id: string }>;
+    assert.equal(result.length, 1);
+    assert.equal(result[0]?.thread_id, "rfc2822");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli rejects malformed top-level thread fields", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-top-"));
   const fixturePath = join(workspace, "bad-top-level.json");

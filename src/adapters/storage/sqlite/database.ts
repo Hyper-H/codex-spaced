@@ -107,13 +107,39 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
 function backfillCanonicalKeys(database: DatabaseSync): void {
   const rows = database.prepare(`
-    SELECT card_id, question, created_at
+    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at
     FROM cards
     ORDER BY created_at ASC, card_id ASC
   `).all();
-  const update = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
+  const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
+  const updateMergedCard = database.prepare(`
+    UPDATE cards
+    SET canonical_key = ?, first_learned_at = ?, next_review_at = ?
+    WHERE card_id = ?
+  `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
-  const seen = new Set<string>();
+  const moveReviewHistory = database.prepare(`UPDATE review_history SET card_id = ? WHERE card_id = ?`);
+  const getSyncState = database.prepare(`
+    SELECT entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
+    FROM sync_state
+    WHERE entity_type = 'card' AND entity_id = ?
+  `);
+  const upsertSyncState = database.prepare(`
+    INSERT INTO sync_state (
+      entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
+    )
+    VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+      status = excluded.status,
+      remote_id = excluded.remote_id,
+      retry_count = excluded.retry_count,
+      last_attempt_at = excluded.last_attempt_at,
+      last_success_at = excluded.last_success_at,
+      last_error = excluded.last_error,
+      updated_at = excluded.updated_at
+  `);
+  const deleteSyncState = database.prepare(`DELETE FROM sync_state WHERE entity_type = 'card' AND entity_id = ?`);
+  const seen = new Map<string, Record<string, unknown>>();
 
   for (const row of rows) {
     const cardId = String(row.card_id);
@@ -122,11 +148,79 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       remove.run(cardId);
       continue;
     }
-    if (seen.has(canonicalKey)) {
+    const survivor = seen.get(canonicalKey);
+    if (survivor) {
+      const survivorId = String(survivor.card_id);
+      const mergedFirstLearnedAt =
+        String(survivor.first_learned_at) <= String(row.first_learned_at)
+          ? String(survivor.first_learned_at)
+          : String(row.first_learned_at);
+      const mergedNextReviewAt =
+        survivor.last_reviewed_at == null && Number(survivor.review_stage) === 0
+          ? (String(survivor.next_review_at) <= String(row.next_review_at)
+              ? String(survivor.next_review_at)
+              : String(row.next_review_at))
+          : String(survivor.next_review_at);
+
+      updateMergedCard.run(canonicalKey, mergedFirstLearnedAt, mergedNextReviewAt, survivorId);
+      moveReviewHistory.run(survivorId, cardId);
+
+      const survivorSync = getSyncState.get(survivorId) as Record<string, unknown> | undefined;
+      const duplicateSync = getSyncState.get(cardId) as Record<string, unknown> | undefined;
+      if (duplicateSync) {
+        const mergedStatus =
+          duplicateSync.status === "failed" || survivorSync?.status === "failed"
+            ? "failed"
+            : duplicateSync.status === "pending" || survivorSync?.status === "pending"
+              ? "pending"
+              : "success";
+        const mergedRemoteId =
+          typeof survivorSync?.remote_id === "string"
+            ? survivorSync.remote_id
+            : typeof duplicateSync.remote_id === "string"
+              ? duplicateSync.remote_id
+              : null;
+        const mergedLastAttempt =
+          typeof survivorSync?.last_attempt_at === "string"
+            ? survivorSync.last_attempt_at
+            : typeof duplicateSync.last_attempt_at === "string"
+              ? duplicateSync.last_attempt_at
+              : null;
+        const mergedLastSuccess =
+          typeof survivorSync?.last_success_at === "string"
+            ? survivorSync.last_success_at
+            : typeof duplicateSync.last_success_at === "string"
+              ? duplicateSync.last_success_at
+              : null;
+        const mergedLastError =
+          typeof duplicateSync.last_error === "string"
+            ? duplicateSync.last_error
+            : typeof survivorSync?.last_error === "string"
+              ? survivorSync.last_error
+              : null;
+        const mergedUpdatedAt =
+          typeof survivorSync?.updated_at === "string"
+            ? survivorSync.updated_at
+            : typeof duplicateSync.updated_at === "string"
+              ? duplicateSync.updated_at
+              : new Date().toISOString();
+        upsertSyncState.run(
+          survivorId,
+          mergedStatus,
+          mergedRemoteId,
+          Number(survivorSync?.retry_count ?? 0) + Number(duplicateSync.retry_count ?? 0),
+          mergedLastAttempt,
+          mergedLastSuccess,
+          mergedLastError,
+          mergedUpdatedAt
+        );
+        deleteSyncState.run(cardId);
+      }
+
       remove.run(cardId);
       continue;
     }
-    seen.add(canonicalKey);
-    update.run(canonicalKey, cardId);
+    seen.set(canonicalKey, row);
+    updateCanonical.run(canonicalKey, cardId);
   }
 }

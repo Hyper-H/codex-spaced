@@ -83,7 +83,7 @@ export interface ReviewQueue {
 }
 
 export function normalizeDate(value: string): string {
-  return value.slice(0, 10);
+  return new Date(value).toISOString().slice(0, 10);
 }
 
 export function nowIso(): string {

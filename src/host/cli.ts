@@ -235,7 +235,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "collect" && pipelineOptions.dryRun) {
       stage = "collect";
-      const threads = await new JsonThreadSource(paths.inputPath).collectByDate(date, pipelineOptions.limit);
+      const allThreads = await new JsonThreadSource(paths.inputPath).collectByDate(date);
+      const threads = typeof pipelineOptions.limit === "number" ? allThreads.slice(0, pipelineOptions.limit) : allThreads;
       counts.threads_collected = threads.length;
       return withDebug(threads.map(serializeThread), debugEnabled, {
         ...resolvedDebugMeta,

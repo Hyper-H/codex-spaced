@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+
+test("openDatabase merges duplicate canonical cards instead of dropping history and sync state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-migration-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_old", "Why use SQLite?", "A", "[]", "[]", "t1", "2026-04-03", 1, "2026-04-04", "2026-04-06", "good", "active", "2026-04-03T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_dup", "Why use SQLite?", "A", "[]", "[]", "t2", "2026-04-05", 0, null, "2026-04-06", "good", "active", "2026-04-05T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO review_history (
+        card_id, reviewed_on, previous_stage, next_stage, grade,
+        previous_next_review_at, next_review_at, recorded_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_dup", "2026-04-05", 0, 1, "good", "2026-04-06", "2026-04-08", "2026-04-05T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES ('card', ?, 'failed', 'page-123', 2, '2026-04-05T00:00:00.000Z', NULL, 'boom', '2026-04-05T00:00:00.000Z')
+    `).run("card_dup");
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const cards = migrated.prepare(`SELECT card_id, canonical_key, first_learned_at FROM cards`).all();
+      assert.equal(cards.length, 1);
+      assert.equal(String(cards[0]?.first_learned_at), "2026-04-03");
+
+      const reviewRows = migrated.prepare(`SELECT DISTINCT card_id FROM review_history`).all();
+      assert.equal(reviewRows.length, 1);
+      assert.equal(String(reviewRows[0]?.card_id), String(cards[0]?.card_id));
+
+      const syncRows = migrated.prepare(`SELECT entity_id, retry_count FROM sync_state WHERE entity_type = 'card'`).all();
+      assert.equal(syncRows.length, 1);
+      assert.equal(String(syncRows[0]?.entity_id), String(cards[0]?.card_id));
+      assert.equal(Number(syncRows[0]?.retry_count), 2);
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

@@ -161,6 +161,54 @@ test("duplicate card merges keep the earliest learned date", async () => {
   }
 });
 
+test("updating an existing thread resets extraction state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-thread-update-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([
+      {
+        threadId: "t_update",
+        title: "Original",
+        createdAt: "2026-04-03T10:00:00+08:00",
+        date: "2026-04-03",
+        source: "codex-export",
+        messages: [{ role: "user", content: "first" }]
+      }
+    ]);
+    repo.saveExtractions([
+      {
+        threadId: "t_update",
+        date: "2026-04-03",
+        problem: "first",
+        resolution: "done",
+        learnedPoints: ["one"],
+        reviewWorthyPoints: [],
+        worthRecording: true,
+        tags: ["tag"]
+      }
+    ]);
+
+    repo.upsertThreads([
+      {
+        threadId: "t_update",
+        title: "Original",
+        createdAt: "2026-04-03T10:00:00+08:00",
+        date: "2026-04-03",
+        source: "codex-export",
+        messages: [{ role: "user", content: "changed" }]
+      }
+    ]);
+
+    assert.equal(repo.listUnextractedThreadsByDate("2026-04-03").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("RecallApp.runDaily dry-run uses the in-memory preview pipeline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-app-dry-run-"));
   const dbPath = join(workspace, "cache", "test.db");

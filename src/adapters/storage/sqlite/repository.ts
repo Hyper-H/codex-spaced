@@ -23,7 +23,16 @@ export class SqliteRepository implements RecallRepository {
         created_at = excluded.created_at,
         date = excluded.date,
         source = excluded.source,
-        messages_json = excluded.messages_json
+        messages_json = excluded.messages_json,
+        extracted_at = CASE
+          WHEN threads.title != excluded.title
+            OR threads.created_at != excluded.created_at
+            OR threads.date != excluded.date
+            OR threads.source != excluded.source
+            OR threads.messages_json != excluded.messages_json
+          THEN NULL
+          ELSE threads.extracted_at
+        END
     `);
     let written = 0;
 
