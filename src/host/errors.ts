@@ -19,12 +19,22 @@ export class CliExecutionError extends Error {
   }
 }
 
-export function serializeCliError(error: unknown, argv: string[]): { error: string; debug: CliErrorContext } {
+export function serializeCliError(error: unknown, argv: string[]): { error: string; debug: Record<string, unknown> } {
   if (error instanceof CliExecutionError) {
+    const counts = error.context.counts ?? {};
     return {
       error: error.message,
       debug: {
-        ...error.context,
+        command: error.context.command,
+        date: error.context.date,
+        stage: error.context.stage,
+        input_path: error.context.inputPath,
+        db_path: error.context.dbPath,
+        output_dir: error.context.outputDir,
+        dry_run: error.context.dryRun,
+        force: error.context.force,
+        limit: error.context.limit ?? null,
+        ...counts,
         argv
       }
     };

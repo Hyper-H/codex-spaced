@@ -114,6 +114,43 @@ test("executeCli emits structured debug diagnostics", async () => {
   }
 });
 
+test("executeCli normalizes padded thread identifiers and titles", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-normalize-"));
+  const fixturePath = join(workspace, "normalize.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "  t_space  ",
+          title: "  First Title  ",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        },
+        {
+          id: "t_space",
+          title: "First Title",
+          createdAt: "2026-04-03T10:35:00+08:00",
+          messages: [{ role: "assistant", content: "world" }]
+        }
+      ])
+    );
+
+    const dryRun = await executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath]) as Array<{ thread_id: string; title: string }>;
+    assert.deepEqual(
+      dryRun.map((thread) => ({ thread_id: thread.thread_id, title: thread.title })),
+      [
+        { thread_id: "t_space", title: "First Title" },
+        { thread_id: "t_space", title: "First Title" }
+      ]
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli failure diagnostics preserve command and stage context", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-fail-"));
   const fixturePath = join(workspace, "bad-fixture.json");
@@ -140,7 +177,8 @@ test("executeCli failure diagnostics preserve command and stage context", async 
           const diagnostic = serializeCliError(error, ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--debug"]);
           assert.equal(diagnostic.debug.command, "collect");
           assert.equal(diagnostic.debug.stage, "collect");
-          assert.match(diagnostic.debug.inputPath ?? "", /bad-fixture\.json$/);
+          assert.match(String(diagnostic.debug.input_path ?? ""), /bad-fixture\.json$/);
+          assert.match(String(diagnostic.debug.db_path ?? ""), /test\.db$/);
           throw error;
         }
       },

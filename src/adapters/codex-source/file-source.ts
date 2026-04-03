@@ -47,10 +47,12 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
     }
     assertValidTimestamp(thread.createdAt);
     validateMessages(thread.messages, index);
+    const normalizedId = thread.id.trim();
+    const normalizedTitle = thread.title.trim();
 
     const normalized: RawExportThread = {
-      id: thread.id,
-      title: thread.title,
+      id: normalizedId,
+      title: normalizedTitle,
       createdAt: thread.createdAt,
       messages: thread.messages
     };
