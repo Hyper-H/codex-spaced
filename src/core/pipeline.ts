@@ -13,14 +13,35 @@ export async function collectThreads(
 ) {
   assertValidDate(options.date);
   const allThreads = await source.collectByDate(options.date);
-  const existingIds = options.dryRun
-    ? new Set<string>()
-    : new Set(repo.listThreadsByDate(options.date).map((existing) => existing.threadId));
+  const existingById = options.dryRun
+    ? new Map<string, { title: string; createdAt: string; source: string; messagesJson: string }>()
+    : new Map(
+        repo.listThreadsByDate(options.date).map((existing) => [
+          existing.threadId,
+          {
+            title: existing.title,
+            createdAt: existing.createdAt,
+            source: existing.source,
+            messagesJson: JSON.stringify(existing.messages)
+          }
+        ])
+      );
   const threads = typeof options.limit === "number"
     ? (
         options.dryRun
           ? allThreads
-          : allThreads.filter((thread) => !existingIds.has(thread.threadId))
+          : allThreads.filter((thread) => {
+              const existing = existingById.get(thread.threadId);
+              if (!existing) {
+                return true;
+              }
+              return (
+                existing.title !== thread.title ||
+                existing.createdAt !== thread.createdAt ||
+                existing.source !== thread.source ||
+                existing.messagesJson !== JSON.stringify(thread.messages)
+              );
+            })
       ).slice(0, options.limit)
     : allThreads;
 
@@ -81,17 +102,19 @@ export async function generateReviewCards(
 
   if (!options.dryRun && cards.length > 0) {
     repo.saveCards(cards);
+    const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
       [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
-      cards.map((card) => card.cardId)
+      globallyActiveCardIds
     );
     await writer.write("cards", `${options.date}.json`, cards);
   } else if (!options.dryRun && cards.length === 0) {
+    const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
       [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
-      []
+      globallyActiveCardIds
     );
   }
 

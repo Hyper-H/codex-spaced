@@ -254,6 +254,61 @@ test("card updates from a later extraction do not sync on the original day", asy
   }
 });
 
+test("later-day duplicate concepts survive earlier-day stale-card cleanup", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cross-day-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveExtractions([
+      {
+        threadId: "t-old",
+        date: "2026-04-03",
+        problem: "old",
+        resolution: "old",
+        learnedPoints: ["old"],
+        reviewWorthyPoints: [{ question: "Why use SQLite?", answer: "Because." }],
+        worthRecording: true,
+        tags: ["sqlite"]
+      },
+      {
+        threadId: "t-new",
+        date: "2026-04-05",
+        problem: "new",
+        resolution: "new",
+        learnedPoints: ["new"],
+        reviewWorthyPoints: [{ question: "Why use SQLite?", answer: "Because." }],
+        worthRecording: true,
+        tags: ["sqlite"]
+      }
+    ]);
+    repo.saveCards([
+      {
+        cardId: "card_sqlite",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    repo.removeObsoleteCardsForDate("2026-04-03", ["t-old"], ["card_sqlite"]);
+    assert.ok(repo.getCardById("card_sqlite"));
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("schema validation failures mark pending sync rows as failed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-schema-fail-"));
   const dbPath = join(workspace, "cache", "test.db");

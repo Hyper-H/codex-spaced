@@ -43,6 +43,7 @@ export interface RecallRepository {
   listThreadsByDate(date: string): Thread[];
   listUnextractedThreadsByDate(date: string): Thread[];
   saveExtractions(extractions: LearningExtraction[]): number;
+  listAllExtractions(): LearningExtraction[];
   listExtractionsByDate(date: string): LearningExtraction[];
   saveDailySummary(summary: DailySummary): void;
   getDailySummary(date: string): DailySummary | null;

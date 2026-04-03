@@ -109,6 +109,75 @@ test("collectThreads batches through unseen threads when limit is used repeatedl
   }
 });
 
+test("collectThreads still reimports changed existing threads when limit is used", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-limit-update-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    repo.saveExtractions([
+      {
+        threadId: "t1",
+        date: "2026-04-03",
+        problem: "one",
+        resolution: "done",
+        learnedPoints: ["one"],
+        reviewWorthyPoints: [],
+        worthRecording: true,
+        tags: ["tag"]
+      }
+    ]);
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "changed" }]
+        }
+      ])
+    );
+
+    const changedBatch = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(changedBatch.length, 1);
+    assert.equal(repo.listUnextractedThreadsByDate("2026-04-03").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("duplicate card merges keep the earliest learned date", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-duplicate-card-"));
   const dbPath = join(workspace, "cache", "test.db");
