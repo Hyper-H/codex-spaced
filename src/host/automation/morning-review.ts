@@ -9,8 +9,22 @@ if (!date) {
 }
 
 const forwardedFlags = args.slice(1);
-const result = await executeCli(["run", "review", "--date", date, ...forwardedFlags], process.env);
 const outputPath = resolve("data", "automation", `morning-review-${date}.json`);
 await mkdir(dirname(outputPath), { recursive: true });
-await writeFile(outputPath, JSON.stringify(result, null, 2));
-process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+try {
+  const result = await executeCli(["run", "review", "--date", date, ...forwardedFlags], process.env);
+  await writeFile(outputPath, JSON.stringify(result, null, 2));
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+} catch (error) {
+  const payload = {
+    error: error instanceof Error ? error.message : String(error),
+    debug: {
+      command: "run review",
+      date,
+      forwarded_flags: forwardedFlags
+    }
+  };
+  await writeFile(outputPath, JSON.stringify(payload, null, 2));
+  throw error;
+}

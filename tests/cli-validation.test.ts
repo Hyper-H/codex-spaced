@@ -38,6 +38,33 @@ test("executeCli rejects malformed createdAt timestamps", async () => {
   }
 });
 
+test("executeCli rejects malformed top-level thread fields", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-top-"));
+  const fixturePath = join(workspace, "bad-top-level.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "bad",
+          title: 42,
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath]),
+      /missing required fields/
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli emits structured debug diagnostics", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-"));
   const dbPath = join(workspace, "test.db");

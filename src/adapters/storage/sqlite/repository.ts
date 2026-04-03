@@ -315,7 +315,7 @@ export class SqliteRepository implements RecallRepository {
 
       if (entityType === "daily_summary") {
         const summary = this.getDailySummary(entityId);
-        if (summary && (summary.date === date || String(row.status) === "failed")) {
+        if (summary) {
           candidates.push({
             entityType,
             entityId,
@@ -327,10 +327,7 @@ export class SqliteRepository implements RecallRepository {
       }
 
       const card = this.getCardById(entityId);
-      if (
-        card &&
-        (card.firstLearnedAt === date || card.lastReviewedAt === date || String(row.status) === "failed")
-      ) {
+      if (card) {
         candidates.push({
           entityType,
           entityId,

@@ -332,7 +332,24 @@ const isEntryPoint =
 if (isEntryPoint) {
   main().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`${message}\n`);
+    if (process.argv.includes("--debug")) {
+      const args = process.argv.slice(2);
+      process.stderr.write(
+        `${JSON.stringify(
+          {
+            error: message,
+            debug: {
+              command: args.slice(0, 2).join(" ").trim(),
+              argv: args
+            }
+          },
+          null,
+          2
+        )}\n`
+      );
+    } else {
+      process.stderr.write(`${message}\n`);
+    }
     process.exitCode = 1;
   });
 }
