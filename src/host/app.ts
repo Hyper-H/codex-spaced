@@ -1,4 +1,4 @@
-import { runDailyPipeline, collectThreads, extractThreads, generateReviewCards, summarizeThreads, buildReviewQueue } from "../core/pipeline.js";
+import { runDailyPipeline, collectThreads, extractThreads, generateReviewCards, summarizeThreads, buildReviewQueue, previewDailyPipeline } from "../core/pipeline.js";
 import { ArtifactWriter, DailyPipelineOptions, NotionSyncAdapter, RecallRepository, SyncCandidate, ThreadSource } from "../core/contracts.js";
 import { Card, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
 import { advanceStage, scheduleNextReview } from "../core/scheduler.js";
@@ -37,8 +37,31 @@ export class RecallApp {
   }
 
   async runDaily(options: DailyPipelineOptions) {
-    const pipeline = await runDailyPipeline(this.source, this.repo, this.writer, options);
-    const sync = options.dryRun ? null : await this.sync(options.date, options.dryRun);
+    const pipeline = options.dryRun
+      ? await previewDailyPipeline(this.source, {
+          date: options.date,
+          ...(typeof options.limit === "number" ? { limit: options.limit } : {})
+        })
+      : await runDailyPipeline(this.source, this.repo, this.writer, options);
+    const sync = options.dryRun ? {
+      status: "dry_run" as const,
+      items: [
+        ...(pipeline.summary
+          ? [{
+              entityType: "daily_summary" as const,
+              entityId: pipeline.summary.date,
+              remoteId: null,
+              payload: pipeline.summary
+            }]
+          : []),
+        ...pipeline.cards.map((card) => ({
+          entityType: "card" as const,
+          entityId: card.cardId,
+          remoteId: null,
+          payload: card
+        }))
+      ]
+    } : await this.sync(options.date, options.dryRun);
 
     return {
       threadsCollected: pipeline.threads.length,

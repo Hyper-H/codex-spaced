@@ -81,6 +81,13 @@ export async function runDailyPipeline(
   writer: ArtifactWriter,
   options: DailyPipelineOptions
 ): Promise<DailyPipelineResult> {
+  if (options.dryRun) {
+    return previewDailyPipeline(source, {
+      date: options.date,
+      ...(typeof options.limit === "number" ? { limit: options.limit } : {})
+    });
+  }
+
   const threads = await collectThreads(source, repo, writer, options);
   const extractions = await extractThreads(repo, writer, options);
   const summary = await summarizeThreads(repo, writer, options);

@@ -1,7 +1,7 @@
 import { LearningExtraction, ReviewPoint, Thread, sentenceCaseSummary } from "./domain.js";
 
 function cleanLine(value: string): string {
-  return value.replace(/^[\-\*\d.\s]+/, "").trim();
+  return value.replace(/^(?:[-*]\s+|\d+\.\s+)/, "").trim();
 }
 
 function parseSection(message: string, name: string): string | null {
@@ -40,7 +40,7 @@ function parseBulletSection(message: string, sectionName: string): string[] {
       break;
     }
 
-    if (line.startsWith("-") || line.startsWith("*")) {
+    if (line.startsWith("-") || line.startsWith("*") || /^\d+\.\s+/.test(line)) {
       results.push(cleanLine(line));
     }
   }

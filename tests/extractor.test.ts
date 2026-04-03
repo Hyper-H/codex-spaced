@@ -47,3 +47,26 @@ test("extractLearning suppresses low-value transactional threads", () => {
 
   assert.equal(transactional.worthRecording, false);
 });
+
+test("extractLearning parses numbered learned sections", () => {
+  const extraction = extractLearning({
+    threadId: "t_numbered",
+    title: "Numbered learned list",
+    createdAt: "2026-04-03T18:15:00+08:00",
+    date: "2026-04-03",
+    source: "codex-export",
+    messages: [
+      { role: "user", content: "What did we learn?" },
+      {
+        role: "assistant",
+        content:
+          "Resolution: Learned a few auth lessons.\nLearned:\n1. 2FA reduces account takeover risk.\n2. 401 means the caller is unauthorized.\nReview:\nQ: What does 401 mean?\nA: The caller is unauthorized."
+      }
+    ]
+  });
+
+  assert.deepEqual(extraction.learnedPoints, [
+    "2FA reduces account takeover risk.",
+    "401 means the caller is unauthorized."
+  ]);
+});
