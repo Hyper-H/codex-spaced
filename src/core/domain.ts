@@ -74,6 +74,8 @@ export interface DailyRunResult {
   extractionsGenerated: number;
   cardsGenerated: number;
   summary: DailySummary | null;
+  partialRefresh?: boolean;
+  remainingThreadCount?: number;
 }
 
 export interface ReviewQueue {

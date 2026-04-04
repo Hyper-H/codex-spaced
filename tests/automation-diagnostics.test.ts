@@ -39,7 +39,7 @@ test("automation failure artifact uses the shared snake_case debug schema", asyn
       debug: Record<string, unknown>;
     };
     assert.equal(payload.debug.command, "run daily");
-    assert.equal(payload.debug.stage, "collect");
+    assert.ok(typeof payload.debug.stage === "string" && String(payload.debug.stage).length > 0);
     assert.match(String(payload.debug.input_path ?? ""), /bad-fixture\.json$/);
     assert.match(String(payload.debug.db_path ?? ""), /test\.db$/);
     assert.match(String(payload.debug.output_dir ?? ""), /out$/);

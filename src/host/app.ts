@@ -51,24 +51,32 @@ export class RecallApp {
               entityType: "daily_summary" as const,
               entityId: pipeline.summary.date,
               remoteId: null,
-              payload: pipeline.summary
+              payload: pipeline.summary,
+              deleted: false,
+              result: null,
+              error: null
             }]
           : []),
         ...pipeline.cards.map((card) => ({
           entityType: "card" as const,
           entityId: card.cardId,
           remoteId: null,
-          payload: card
+          payload: card,
+          deleted: false,
+          result: null,
+          error: null
         }))
       ]
-    } : await this.sync(options.date, options.dryRun);
+    } : pipeline.partialRefresh ? null : await this.sync(options.date, options.dryRun);
 
     return {
       threadsCollected: pipeline.threads.length,
       extractionsGenerated: pipeline.extractions.length,
       cardsGenerated: pipeline.cards.length,
       summary: pipeline.summary,
-      sync
+      sync,
+      partialRefresh: pipeline.partialRefresh,
+      remainingThreadCount: pipeline.remainingThreadCount
     };
   }
 
@@ -77,6 +85,9 @@ export class RecallApp {
     const card = this.repo.getCardById(cardId);
     if (!card) {
       throw new Error(`Card not found: ${cardId}`);
+    }
+    if (card.status === "suspended") {
+      throw new Error(`Card ${cardId} is suspended and cannot be graded.`);
     }
     if (card.nextReviewAt > date) {
       throw new Error(`Card ${cardId} is not due on ${date}. Next review date is ${card.nextReviewAt}.`);

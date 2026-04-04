@@ -29,7 +29,7 @@ export async function collectThreads(
           }
         ])
       );
-  const threads = typeof options.limit === "number"
+  const candidateThreads = typeof options.limit === "number"
     ? (
         options.dryRun
           ? allThreads
@@ -45,15 +45,25 @@ export async function collectThreads(
                 existing.messagesJson !== JSON.stringify(thread.messages)
               );
             })
-      ).slice(0, options.limit)
+      )
     : allThreads;
+  const threads = typeof options.limit === "number"
+    ? candidateThreads.slice(0, options.limit)
+    : candidateThreads;
+  const remainingThreadCount = typeof options.limit === "number"
+    ? Math.max(0, candidateThreads.length - threads.length)
+    : 0;
 
   if (!options.dryRun) {
     repo.upsertThreads(threads);
+    if (removedThreadIds.length > 0) {
+      const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
+      repo.removeObsoleteCardsForDate(options.date, removedThreadIds, globallyActiveCardIds);
+    }
     await writer.write("raw", `${options.date}.json`, threads);
   }
 
-  return { threads, removedThreadIds };
+  return { threads, removedThreadIds, remainingThreadCount };
 }
 
 export async function extractThreads(
@@ -151,6 +161,17 @@ export async function runDailyPipeline(
   const collected = await collectThreads(source, repo, writer, options);
   const threads = collected.threads;
   const extractions = await extractThreads(repo, writer, options);
+  const remainingThreadCount = collected.remainingThreadCount;
+  if (remainingThreadCount > 0) {
+    return {
+      threads,
+      extractions,
+      summary: null,
+      cards: [],
+      partialRefresh: true,
+      remainingThreadCount
+    };
+  }
   const summary = await summarizeThreads(repo, writer, options);
   const cards = await generateReviewCards(repo, writer, options, collected.removedThreadIds);
 
@@ -160,7 +181,7 @@ export async function runDailyPipeline(
     summary,
     cards,
     partialRefresh: false,
-    remainingThreadCount: 0
+    remainingThreadCount
   };
 }
 

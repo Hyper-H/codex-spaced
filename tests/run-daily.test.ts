@@ -514,3 +514,49 @@ test("RecallApp.runDaily dry-run uses the in-memory preview pipeline", async () 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("runDailyPipeline marks partial refreshes when limited batches remain", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-partial-refresh-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    const result = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+
+    assert.equal(result.partialRefresh, true);
+    assert.equal(result.remainingThreadCount, 1);
+    assert.equal(result.summary, null);
+    assert.equal(result.cards.length, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

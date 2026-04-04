@@ -410,26 +410,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     if (command === "run daily") {
-      stage = "collect";
-      const threads = await app.collect(pipelineOptions);
-      counts.threads_collected = threads.length;
-      stage = "extract";
-      const extractions = await app.extract(pipelineOptions);
-      counts.extractions_generated = extractions.length;
-      stage = "summarize";
-      const summary = await app.summarize(pipelineOptions);
-      stage = "cards";
-      const cards = await app.cards(pipelineOptions);
-      counts.cards_generated = cards.length;
-      stage = "sync";
-      const sync = pipelineOptions.dryRun ? null : await app.sync(date, pipelineOptions.dryRun);
-      const result = {
-        threadsCollected: threads.length,
-        extractionsGenerated: extractions.length,
-        cardsGenerated: cards.length,
-        summary,
-        sync
-      };
+      stage = "run daily";
+      const result = await app.runDaily(pipelineOptions);
       return withDebug({
         ...serializeDailyRun(result),
         sync: result.sync
@@ -447,8 +429,12 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           : null
       }, debugEnabled, {
         ...resolvedDebugMeta,
-        ...counts,
-        sync_status: result.sync?.status ?? null
+        threads_collected: result.threadsCollected,
+        extractions_generated: result.extractionsGenerated,
+        cards_generated: result.cardsGenerated,
+        sync_status: result.sync?.status ?? null,
+        partial_refresh: result.partialRefresh ?? false,
+        remaining_thread_count: result.remainingThreadCount ?? 0
       });
     }
 

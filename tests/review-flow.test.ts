@@ -70,3 +70,36 @@ test("review queues respect the requested limit", async () => {
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("gradeReview rejects suspended cards", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-suspended-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_suspended",
+        canonicalKey: "suspended card",
+        question: "Suspended?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-suspended",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "suspended"
+      }
+    ]);
+
+    const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), null);
+    assert.throws(() => app.gradeReview("2026-04-04", "card_suspended", "good"), /suspended/);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
