@@ -385,6 +385,69 @@ test("surviving merged cards drop removed source thread ids without deletion", a
   }
 });
 
+test("surviving merged cards requeue on the surviving source date", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-surviving-date-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_sqlite",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t_old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.saveCards([
+      {
+        cardId: "card_sqlite_new",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t_new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.saveExtractions([
+      {
+        threadId: "t_new",
+        date: "2026-04-05",
+        problem: "new",
+        resolution: "new",
+        learnedPoints: ["new"],
+        reviewWorthyPoints: [{ question: "Why use SQLite?", answer: "Because." }],
+        worthRecording: true,
+        tags: ["sqlite"]
+      }
+    ]);
+
+    repo.removeObsoleteCardsForDate("2026-04-03", ["t_old"], ["card_sqlite"], ["t_old"]);
+    assert.equal(repo.listSyncCandidates("2026-04-03").some((candidate) => candidate.entityId === "card_sqlite"), false);
+    assert.equal(repo.listSyncCandidates("2026-04-05").some((candidate) => candidate.entityId === "card_sqlite"), true);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("merged duplicate cards are removed when the last source disappears", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cross-day-delete-"));
   const dbPath = join(workspace, "cache", "test.db");

@@ -116,7 +116,18 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
     SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids
     FROM cards
     ORDER BY created_at ASC, card_id ASC
-  `).all();
+  `).all().sort((left, right) => {
+    const leftCanonical = canonicalizeText(String(left.question));
+    const rightCanonical = canonicalizeText(String(right.question));
+    if (leftCanonical === rightCanonical) {
+      const leftStable = String(left.card_id) === stableCardId(String(left.question));
+      const rightStable = String(right.card_id) === stableCardId(String(right.question));
+      if (leftStable !== rightStable) {
+        return leftStable ? -1 : 1;
+      }
+    }
+    return String(left.created_at).localeCompare(String(right.created_at)) || String(left.card_id).localeCompare(String(right.card_id));
+  });
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards

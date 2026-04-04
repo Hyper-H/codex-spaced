@@ -458,7 +458,7 @@ export class SqliteRepository implements RecallRepository {
             currentNextReviewAt !== nextNextReviewAt
           ) {
             updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, nextFirstLearnedAt, nextNextReviewAt, cardId);
-            this.markSyncPending("card", cardId, date);
+            this.markSyncPending("card", cardId, nextFirstLearnedAt);
           }
           continue;
         }
