@@ -21,6 +21,16 @@ export async function collectThreads(
 ) {
   assertValidDate(options.date);
   const allThreads = await source.collectByDate(options.date);
+  const existingDeferredExtractions = !options.dryRun
+    ? repo.listExtractionsByThreadIds(
+        allThreads
+          .map((thread) => thread.threadId)
+          .filter((threadId) => {
+            const existing = repo.listThreadsByDate(options.date).find((thread) => thread.threadId === threadId);
+            return Boolean(existing);
+          })
+      )
+    : [];
   const removedThreadIds = !options.dryRun
     ? repo.removeMissingThreadsForDate(options.date, allThreads.map((thread) => thread.threadId))
     : [];
@@ -76,7 +86,7 @@ export async function collectThreads(
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
-  return { threads, removedThreadIds, remainingThreadCount };
+  return { threads, removedThreadIds, remainingThreadCount, deferredExtractions: existingDeferredExtractions };
 }
 
 export async function extractThreads(
@@ -148,17 +158,17 @@ export async function generateReviewCards(
     await writer.write("cards", artifactFileName(options.date, options.limit, cards.map((card) => card.cardId), "cards"), cards);
   } else if (!options.dryRun && cards.length === 0 && !skipCleanup) {
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
-      repo.removeObsoleteCardsForDate(
-        options.date,
-        [
-          ...new Set([
-            ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
-            ...removedThreadIds
-          ])
-        ],
-        globallyActiveCardIds,
-        removedThreadIds
-      );
+    repo.removeObsoleteCardsForDate(
+      options.date,
+      [
+        ...new Set([
+          ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
+          ...removedThreadIds
+        ])
+      ],
+      globallyActiveCardIds,
+      removedThreadIds
+    );
     await writer.write("cards", artifactFileName(options.date, options.limit, [], "cards"), []);
   }
 

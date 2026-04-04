@@ -140,19 +140,21 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   const moveReviewHistory = database.prepare(`UPDATE review_history SET card_id = ? WHERE card_id = ?`);
   const renameReviewHistory = database.prepare(`UPDATE review_history SET card_id = ? WHERE card_id = ?`);
   const getSyncState = database.prepare(`
-    SELECT entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
+    SELECT entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count, last_attempt_at, last_success_at, last_error, updated_at
     FROM sync_state
     WHERE entity_type = 'card' AND entity_id = ?
   `);
   const renameSyncState = database.prepare(`UPDATE sync_state SET entity_id = ? WHERE entity_type = 'card' AND entity_id = ?`);
   const upsertSyncState = database.prepare(`
     INSERT INTO sync_state (
-      entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
+      entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count, last_attempt_at, last_success_at, last_error, updated_at
     )
-    VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(entity_type, entity_id) DO UPDATE SET
       status = excluded.status,
       remote_id = excluded.remote_id,
+      mutation_date = excluded.mutation_date,
+      deleted = excluded.deleted,
       retry_count = excluded.retry_count,
       last_attempt_at = excluded.last_attempt_at,
       last_success_at = excluded.last_success_at,
@@ -248,6 +250,16 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
             : typeof duplicateSync.remote_id === "string"
               ? duplicateSync.remote_id
               : null;
+        const mergedMutationDate =
+          typeof survivorSync?.mutation_date === "string"
+            ? survivorSync.mutation_date
+            : typeof duplicateSync.mutation_date === "string"
+              ? duplicateSync.mutation_date
+              : null;
+        const mergedDeleted =
+          Number(survivorSync?.deleted ?? 0) === 1 || Number(duplicateSync.deleted ?? 0) === 1
+            ? 1
+            : 0;
         const mergedLastAttempt =
           typeof survivorSync?.last_attempt_at === "string"
             ? survivorSync.last_attempt_at
@@ -276,6 +288,8 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
           survivorId,
           mergedStatus,
           mergedRemoteId,
+          mergedMutationDate,
+          mergedDeleted,
           Number(survivorSync?.retry_count ?? 0) + Number(duplicateSync.retry_count ?? 0),
           mergedLastAttempt,
           mergedLastSuccess,

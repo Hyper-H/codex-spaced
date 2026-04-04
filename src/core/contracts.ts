@@ -50,6 +50,7 @@ export interface RecallRepository {
   saveExtractions(extractions: LearningExtraction[]): number;
   listAllExtractions(): LearningExtraction[];
   listExtractionsByDate(date: string): LearningExtraction[];
+  listExtractionsByThreadIds(threadIds: string[]): LearningExtraction[];
   saveDailySummary(summary: DailySummary): void;
   getDailySummary(date: string): DailySummary | null;
   removeDailySummary(date: string): void;

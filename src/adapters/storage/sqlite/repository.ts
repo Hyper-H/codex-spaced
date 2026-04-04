@@ -208,6 +208,32 @@ export class SqliteRepository implements RecallRepository {
     }));
   }
 
+  listExtractionsByThreadIds(threadIds: string[]): LearningExtraction[] {
+    if (threadIds.length === 0) {
+      return [];
+    }
+
+    const placeholders = threadIds.map(() => "?").join(", ");
+    const statement = this.db.prepare(`
+      SELECT thread_id, date, problem, resolution, learned_points_json,
+             review_worthy_points_json, worth_recording, tags_json
+      FROM learning_extractions
+      WHERE thread_id IN (${placeholders})
+      ORDER BY date ASC, thread_id ASC
+    `);
+
+    return statement.all(...threadIds).map((row) => ({
+      threadId: String(row.thread_id),
+      date: String(row.date),
+      problem: String(row.problem),
+      resolution: String(row.resolution),
+      learnedPoints: fromJson(String(row.learned_points_json)),
+      reviewWorthyPoints: fromJson(String(row.review_worthy_points_json)),
+      worthRecording: Number(row.worth_recording) === 1,
+      tags: fromJson(String(row.tags_json))
+    }));
+  }
+
   listAllExtractions(): LearningExtraction[] {
     const statement = this.db.prepare(`
       SELECT thread_id, date, problem, resolution, learned_points_json,
