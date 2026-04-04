@@ -105,6 +105,12 @@ export class NotionAdapter implements NotionSyncAdapter {
     return this.upsertPage(remoteId, body);
   }
 
+  async archiveEntry(remoteId: string): Promise<void> {
+    await this.request(`/pages/${remoteId}`, "PATCH", {
+      archived: true
+    });
+  }
+
   private async validateDatabase(databaseId: string, requiredProperties: Record<string, string>): Promise<void> {
     const response = await this.request<NotionDatabaseResponse>(`/databases/${databaseId}`, "GET");
     const properties = response.properties ?? {};

@@ -143,7 +143,9 @@ export async function runDailyPipeline(
     threads,
     extractions,
     summary,
-    cards
+    cards,
+    partialRefresh: false,
+    remainingThreadCount: 0
   };
 }
 
@@ -162,7 +164,9 @@ export async function previewDailyPipeline(
     threads: limitedThreads,
     extractions,
     summary,
-    cards
+    cards,
+    partialRefresh: false,
+    remainingThreadCount: 0
   };
 }
 

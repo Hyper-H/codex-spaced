@@ -18,6 +18,7 @@ class MemoryWriter implements ArtifactWriter {
 
 class SuccessfulSyncAdapter implements NotionSyncAdapter {
   public validated = false;
+  public archived: string[] = [];
 
   async validateSchemas(): Promise<void> {
     this.validated = true;
@@ -29,6 +30,10 @@ class SuccessfulSyncAdapter implements NotionSyncAdapter {
 
   async syncCard(card: Card): Promise<SyncResult> {
     return { remoteId: `card-${card.cardId}` };
+  }
+
+  async archiveEntry(remoteId: string): Promise<void> {
+    this.archived.push(remoteId);
   }
 }
 
@@ -438,6 +443,64 @@ test("empty sync batches short-circuit before schema validation", async () => {
     assert.equal(report.status, "success");
     assert.equal(report.items.length, 0);
     assert.equal(adapter.validated, false);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("deleted summaries and cards keep remote ids until archive sync runs", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-delete-sync-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const adapter = new SuccessfulSyncAdapter();
+  const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), adapter);
+
+  try {
+    repo.saveDailySummary({
+      date: "2026-04-03",
+      title: "Summary",
+      summary: "Summary",
+      topics: [],
+      keyLearnings: [],
+      problemsSolved: [],
+      weakPoints: [],
+      reviewSuggestions: [],
+      threadsCount: 0,
+      generatedAt: "2026-04-03T00:00:00.000Z"
+    });
+    repo.markSyncSuccess("daily_summary", "2026-04-03", "page-summary");
+    repo.saveCards([
+      {
+        cardId: "card_delete",
+        canonicalKey: "delete me",
+        question: "Delete me?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-delete",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.markSyncSuccess("card", "card_delete", "page-card");
+
+    repo.removeDailySummary("2026-04-03");
+    repo.removeObsoleteCardsForDate("2026-04-03", ["t-delete"], []);
+
+    const candidates = repo.listSyncCandidates("2026-04-03");
+    assert.equal(candidates.filter((candidate) => candidate.deleted).length, 2);
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "success");
+    assert.deepEqual(adapter.archived.sort(), ["page-card", "page-summary"]);
+    assert.equal(repo.getSyncState("daily_summary", "2026-04-03"), null);
+    assert.equal(repo.getSyncState("card", "card_delete"), null);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

@@ -123,8 +123,13 @@ export class RecallApp {
     const results: SyncReport["items"] = [];
     let failed = false;
 
+    const writableItems = items.filter((item) => !item.deleted);
+    const deletedItems = items.filter((item) => item.deleted);
+
     try {
-      await this.notionSync.validateSchemas();
+      if (writableItems.length > 0) {
+        await this.notionSync.validateSchemas();
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       for (const candidate of items) {
@@ -141,7 +146,24 @@ export class RecallApp {
       };
     }
 
-    for (const candidate of items) {
+    for (const candidate of deletedItems) {
+      try {
+        if (!candidate.remoteId) {
+          this.repo.clearSyncState(candidate.entityType, candidate.entityId);
+          continue;
+        }
+        await this.notionSync.archiveEntry(candidate.remoteId);
+        this.repo.clearSyncState(candidate.entityType, candidate.entityId);
+        results.push({ ...candidate, result: "success" });
+      } catch (error) {
+        failed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
+        results.push({ ...candidate, result: "failed", error: message });
+      }
+    }
+
+    for (const candidate of writableItems) {
       try {
         let syncResult;
         if (candidate.entityType === "daily_summary") {

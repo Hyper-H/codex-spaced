@@ -14,6 +14,7 @@ export interface SyncState {
   status: "pending" | "success" | "failed";
   remoteId: string | null;
   mutationDate: string | null;
+  deleted: boolean;
   retryCount: number;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
@@ -24,7 +25,8 @@ export interface SyncCandidate {
   entityType: "daily_summary" | "card";
   entityId: string;
   remoteId: string | null;
-  payload: DailySummary | Card;
+  payload: DailySummary | Card | null;
+  deleted: boolean;
 }
 
 export interface ReviewHistoryEntry {
@@ -58,8 +60,10 @@ export interface RecallRepository {
   listSyncCandidates(date: string): SyncCandidate[];
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null;
   markSyncPending(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
+  markSyncDeleted(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
   markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;
+  clearSyncState(entityType: "daily_summary" | "card", entityId: string): void;
 }
 
 export interface SyncResult {
@@ -70,6 +74,7 @@ export interface NotionSyncAdapter {
   validateSchemas(): Promise<void>;
   syncDailySummary(summary: DailySummary, remoteId: string | null): Promise<SyncResult>;
   syncCard(card: Card, remoteId: string | null): Promise<SyncResult>;
+  archiveEntry(remoteId: string): Promise<void>;
 }
 
 export interface DailyPipelineOptions {
@@ -85,6 +90,8 @@ export interface DailyPipelineResult {
   extractions: LearningExtraction[];
   summary: DailySummary | null;
   cards: Card[];
+  partialRefresh: boolean;
+  remainingThreadCount: number;
 }
 
 export interface ReviewQueueResult extends ReviewQueue {}

@@ -189,7 +189,12 @@ export class SqliteRepository implements RecallRepository {
 
   removeDailySummary(date: string): void {
     this.db.prepare(`DELETE FROM daily_summaries WHERE date = ?`).run(date);
-    this.db.prepare(`DELETE FROM sync_state WHERE entity_type = 'daily_summary' AND entity_id = ?`).run(date);
+    const syncState = this.getSyncState("daily_summary", date);
+    if (syncState?.remoteId) {
+      this.markSyncDeleted("daily_summary", date, date);
+      return;
+    }
+    this.clearSyncState("daily_summary", date);
   }
 
   saveCards(cards: Card[]): number {
@@ -329,8 +334,13 @@ export class SqliteRepository implements RecallRepository {
 
     for (const row of staleRows) {
       const cardId = String(row.card_id);
+      const syncState = this.getSyncState("card", cardId);
+      if (syncState?.remoteId) {
+        this.markSyncDeleted("card", cardId, date);
+      } else {
+        this.clearSyncState("card", cardId);
+      }
       deleteReviewHistory.run(cardId);
-      deleteSyncState.run(cardId);
       deleteCard.run(cardId);
     }
 
@@ -424,7 +434,7 @@ export class SqliteRepository implements RecallRepository {
 
   listSyncCandidates(date: string): SyncCandidate[] {
     const syncRows = this.db.prepare(`
-      SELECT entity_type, entity_id, status, remote_id, mutation_date
+      SELECT entity_type, entity_id, status, remote_id, mutation_date, deleted
       FROM sync_state
       WHERE status IN ('pending', 'failed')
     `).all();
@@ -435,21 +445,43 @@ export class SqliteRepository implements RecallRepository {
       const entityId = String(row.entity_id);
       const remoteId = row.remote_id ? String(row.remote_id) : null;
       const mutationDate = row.mutation_date ? String(row.mutation_date) : null;
+      const deleted = Number(row.deleted) === 1;
 
       if (entityType === "daily_summary") {
         const summary = this.getDailySummary(entityId);
+        if (deleted && remoteId && mutationDate && mutationDate <= date) {
+          candidates.push({
+            entityType,
+            entityId,
+            remoteId,
+            payload: null,
+            deleted: true
+          });
+          continue;
+        }
         if (summary && (mutationDate ?? summary.date) <= date) {
           candidates.push({
             entityType,
             entityId,
             remoteId,
-            payload: summary
+            payload: summary,
+            deleted: false
           });
         }
         continue;
       }
 
       const card = this.getCardById(entityId);
+      if (deleted && remoteId && mutationDate && mutationDate <= date) {
+        candidates.push({
+          entityType,
+          entityId,
+          remoteId,
+          payload: null,
+          deleted: true
+        });
+        continue;
+      }
       if (card) {
         const effectiveDate = mutationDate ?? card.lastReviewedAt ?? card.firstLearnedAt;
         if (effectiveDate <= date) {
@@ -457,7 +489,8 @@ export class SqliteRepository implements RecallRepository {
             entityType,
             entityId,
             remoteId,
-            payload: card
+            payload: card,
+            deleted: false
           });
         }
       }
@@ -468,7 +501,7 @@ export class SqliteRepository implements RecallRepository {
 
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null {
     const statement = this.db.prepare(`
-      SELECT entity_type, entity_id, status, remote_id, mutation_date, retry_count, last_attempt_at,
+      SELECT entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count, last_attempt_at,
              last_success_at, last_error
       FROM sync_state
       WHERE entity_type = ? AND entity_id = ?
@@ -484,6 +517,7 @@ export class SqliteRepository implements RecallRepository {
       status: String(row.status) as SyncState["status"],
       remoteId: row.remote_id ? String(row.remote_id) : null,
       mutationDate: row.mutation_date ? String(row.mutation_date) : null,
+      deleted: Number(row.deleted) === 1,
       retryCount: Number(row.retry_count),
       lastAttemptAt: row.last_attempt_at ? String(row.last_attempt_at) : null,
       lastSuccessAt: row.last_success_at ? String(row.last_success_at) : null,
@@ -495,14 +529,15 @@ export class SqliteRepository implements RecallRepository {
     const current = this.getSyncState(entityType, entityId);
     const statement = this.db.prepare(`
       INSERT INTO sync_state (
-        entity_type, entity_id, status, remote_id, mutation_date, retry_count,
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
         last_attempt_at, last_success_at, last_error, updated_at
       )
-      VALUES (?, ?, 'pending', ?, ?, ?, NULL, NULL, NULL, ?)
+      VALUES (?, ?, 'pending', ?, ?, 0, ?, NULL, NULL, NULL, ?)
       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
         status = 'pending',
         remote_id = excluded.remote_id,
         mutation_date = excluded.mutation_date,
+        deleted = 0,
         retry_count = excluded.retry_count,
         last_error = NULL,
         updated_at = excluded.updated_at
@@ -510,11 +545,42 @@ export class SqliteRepository implements RecallRepository {
     statement.run(entityType, entityId, current?.remoteId ?? null, mutationDate, current?.retryCount ?? 0, nowIso());
   }
 
+  markSyncDeleted(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void {
+    const current = this.getSyncState(entityType, entityId);
+    if (!current?.remoteId) {
+      this.clearSyncState(entityType, entityId);
+      return;
+    }
+
+    const statement = this.db.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES (?, ?, 'pending', ?, ?, 1, ?, NULL, NULL, NULL, ?)
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+        status = 'pending',
+        remote_id = excluded.remote_id,
+        mutation_date = excluded.mutation_date,
+        deleted = 1,
+        retry_count = excluded.retry_count,
+        last_error = NULL,
+        updated_at = excluded.updated_at
+    `);
+    statement.run(entityType, entityId, current.remoteId, mutationDate, current.retryCount, nowIso());
+  }
+
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void {
+    const current = this.getSyncState(entityType, entityId);
+    if (current?.deleted) {
+      this.clearSyncState(entityType, entityId);
+      return;
+    }
     const statement = this.db.prepare(`
       UPDATE sync_state
       SET status = 'success',
           remote_id = ?,
+          deleted = 0,
           last_attempt_at = ?,
           last_success_at = ?,
           last_error = NULL,
@@ -529,14 +595,15 @@ export class SqliteRepository implements RecallRepository {
     const current = this.getSyncState(entityType, entityId);
     const statement = this.db.prepare(`
       INSERT INTO sync_state (
-        entity_type, entity_id, status, remote_id, mutation_date, retry_count,
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
         last_attempt_at, last_success_at, last_error, updated_at
       )
-      VALUES (?, ?, 'failed', ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, 'failed', ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
         status = 'failed',
         remote_id = excluded.remote_id,
         mutation_date = excluded.mutation_date,
+        deleted = excluded.deleted,
         retry_count = excluded.retry_count,
         last_attempt_at = excluded.last_attempt_at,
         last_error = excluded.last_error,
@@ -548,12 +615,17 @@ export class SqliteRepository implements RecallRepository {
       entityId,
       current?.remoteId ?? null,
       current?.mutationDate ?? null,
+      current?.deleted ? 1 : 0,
       (current?.retryCount ?? 0) + 1,
       timestamp,
       current?.lastSuccessAt ?? null,
       error,
       timestamp
     );
+  }
+
+  clearSyncState(entityType: "daily_summary" | "card", entityId: string): void {
+    this.db.prepare(`DELETE FROM sync_state WHERE entity_type = ? AND entity_id = ?`).run(entityType, entityId);
   }
 
   private mapThreadRow(row: Record<string, unknown>): Thread {
