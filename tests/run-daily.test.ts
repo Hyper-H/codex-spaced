@@ -749,6 +749,66 @@ test("runDaily removes threads that disappear from the source export", async () 
   }
 });
 
+test("moving a thread to a new day invalidates the old day's summary", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-move-thread-day-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([
+      {
+        threadId: "t_move",
+        title: "Move me",
+        createdAt: "2026-04-03T10:00:00+08:00",
+        date: "2026-04-03",
+        source: "codex-export",
+        messages: [{ role: "user", content: "hello" }]
+      }
+    ]);
+    repo.saveExtractions([
+      {
+        threadId: "t_move",
+        date: "2026-04-03",
+        problem: "hello",
+        resolution: "done",
+        learnedPoints: ["one"],
+        reviewWorthyPoints: [{ question: "Why?", answer: "Because." }],
+        worthRecording: true,
+        tags: ["tag"]
+      }
+    ]);
+    repo.saveDailySummary({
+      date: "2026-04-03",
+      title: "Daily Learning Log - 2026-04-03",
+      summary: "Summary",
+      topics: ["tag"],
+      keyLearnings: ["one"],
+      problemsSolved: ["hello"],
+      weakPoints: [],
+      reviewSuggestions: [],
+      threadsCount: 1,
+      generatedAt: "2026-04-03T00:00:00.000Z"
+    });
+
+    repo.upsertThreads([
+      {
+        threadId: "t_move",
+        title: "Move me",
+        createdAt: "2026-04-04T10:00:00+08:00",
+        date: "2026-04-04",
+        source: "codex-export",
+        messages: [{ role: "user", content: "hello" }]
+      }
+    ]);
+
+    assert.equal(repo.getDailySummary("2026-04-03"), null);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("RecallApp.runDaily dry-run uses the in-memory preview pipeline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-app-dry-run-"));
   const dbPath = join(workspace, "cache", "test.db");

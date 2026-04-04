@@ -74,6 +74,9 @@ export class SqliteRepository implements RecallRepository {
         );
       if (changed) {
         deleteExtraction.run(thread.threadId);
+        if (String(existing.date) !== thread.date) {
+          this.removeDailySummary(String(existing.date));
+        }
       }
       written += 1;
     }
@@ -545,6 +548,7 @@ export class SqliteRepository implements RecallRepository {
   listCardsByDate(date: string): Card[] {
     const statement = this.db.prepare(`
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
              difficulty, status
       FROM cards
@@ -557,6 +561,7 @@ export class SqliteRepository implements RecallRepository {
   listDueCards(date: string): Card[] {
     const statement = this.db.prepare(`
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
              difficulty, status
       FROM cards
@@ -569,6 +574,7 @@ export class SqliteRepository implements RecallRepository {
   getCardById(cardId: string): Card | null {
     const statement = this.db.prepare(`
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
              difficulty, status
       FROM cards
