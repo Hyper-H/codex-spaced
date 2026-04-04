@@ -64,7 +64,7 @@ export interface RecallRepository {
   listSyncCandidates(date: string): SyncCandidate[];
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null;
   markSyncPending(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
-  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
+  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string, deleted?: boolean): void;
   markSyncDeleted(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
   markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;

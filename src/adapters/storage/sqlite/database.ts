@@ -133,7 +133,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards
-    SET canonical_key = ?, answer = ?, key_points_json = ?, tags_json = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
+    SET canonical_key = ?, answer = ?, key_points_json = ?, tags_json = ?, source_thread_id = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
     WHERE card_id = ?
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
@@ -205,12 +205,17 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
           .map((value) => value.trim())
           .filter(Boolean)
       )].join("|");
+      const mergedSourceThreadId =
+        String(survivor.first_learned_at) <= String(row.first_learned_at)
+          ? String(survivor.source_thread_id)
+          : String(row.source_thread_id);
 
       updateMergedCard.run(
         canonicalKey,
         String(authoritative.answer ?? ""),
         String(authoritative.key_points_json ?? "[]"),
         String(authoritative.tags_json ?? "[]"),
+        mergedSourceThreadId,
         `|${mergedSourceThreadIds}|`,
         mergedFirstLearnedAt,
         Number(authoritative.review_stage),
@@ -225,6 +230,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         answer: String(authoritative.answer ?? ""),
         key_points_json: String(authoritative.key_points_json ?? "[]"),
         tags_json: String(authoritative.tags_json ?? "[]"),
+        source_thread_id: mergedSourceThreadId,
         source_thread_ids: `|${mergedSourceThreadIds}|`,
         first_learned_at: mergedFirstLearnedAt,
         review_stage: Number(authoritative.review_stage),

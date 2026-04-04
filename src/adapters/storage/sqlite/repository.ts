@@ -437,7 +437,7 @@ export class SqliteRepository implements RecallRepository {
     return written;
   }
 
-  removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[], pruneThreadIds: string[] = sourceThreadIds): number {
+  removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[], pruneThreadIds: string[] = sourceThreadIds, queueSync = true): number {
     if (sourceThreadIds.length === 0) {
       return 0;
     }
@@ -515,14 +515,22 @@ export class SqliteRepository implements RecallRepository {
             currentNextReviewAt !== nextNextReviewAt
           ) {
             updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, nextFirstLearnedAt, nextNextReviewAt, cardId);
-            this.markSyncPending("card", cardId, nextFirstLearnedAt);
+            if (queueSync) {
+              this.markSyncPending("card", cardId, nextFirstLearnedAt);
+            } else {
+              this.markSyncDeferred("card", cardId, nextFirstLearnedAt);
+            }
           }
           continue;
         }
       }
       const syncState = this.getSyncState("card", cardId);
       if (syncState?.remoteId) {
-        this.markSyncDeleted("card", cardId, date);
+        if (queueSync) {
+          this.markSyncDeleted("card", cardId, date);
+        } else {
+          this.markSyncDeferred("card", cardId, date, true);
+        }
       } else {
         this.clearSyncState("card", cardId);
       }
@@ -731,19 +739,19 @@ export class SqliteRepository implements RecallRepository {
     statement.run(entityType, entityId, current?.remoteId ?? null, mutationDate, current?.retryCount ?? 0, nowIso());
   }
 
-  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void {
+  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string, deleted = false): void {
     const current = this.getSyncState(entityType, entityId);
     const statement = this.db.prepare(`
       INSERT INTO sync_state (
         entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
         last_attempt_at, last_success_at, last_error, updated_at
       )
-      VALUES (?, ?, 'deferred', ?, ?, 0, ?, NULL, ?, NULL, ?)
+      VALUES (?, ?, 'deferred', ?, ?, ?, ?, NULL, ?, NULL, ?)
       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
         status = 'deferred',
         remote_id = excluded.remote_id,
         mutation_date = excluded.mutation_date,
-        deleted = 0,
+        deleted = excluded.deleted,
         retry_count = excluded.retry_count,
         last_success_at = excluded.last_success_at,
         last_error = NULL,
@@ -754,6 +762,7 @@ export class SqliteRepository implements RecallRepository {
       entityId,
       current?.remoteId ?? null,
       mutationDate,
+      deleted ? 1 : 0,
       current?.retryCount ?? 0,
       current?.lastSuccessAt ?? null,
       nowIso()
