@@ -137,6 +137,23 @@ export class RecallApp {
     const writableItems = items.filter((item) => !item.deleted);
     const deletedItems = items.filter((item) => item.deleted);
 
+    for (const candidate of deletedItems) {
+      try {
+        if (!candidate.remoteId) {
+          this.repo.clearSyncState(candidate.entityType, candidate.entityId);
+          continue;
+        }
+        await this.notionSync?.archiveEntry(candidate.remoteId);
+        this.repo.clearSyncState(candidate.entityType, candidate.entityId);
+        results.push({ ...candidate, result: "success" });
+      } catch (error) {
+        failed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
+        results.push({ ...candidate, result: "failed", error: message });
+      }
+    }
+
     try {
       if (writableItems.length > 0) {
         await this.notionSync.validateSchemas();
@@ -155,23 +172,6 @@ export class RecallApp {
         status: "failed",
         items: results
       };
-    }
-
-    for (const candidate of deletedItems) {
-      try {
-        if (!candidate.remoteId) {
-          this.repo.clearSyncState(candidate.entityType, candidate.entityId);
-          continue;
-        }
-        await this.notionSync.archiveEntry(candidate.remoteId);
-        this.repo.clearSyncState(candidate.entityType, candidate.entityId);
-        results.push({ ...candidate, result: "success" });
-      } catch (error) {
-        failed = true;
-        const message = error instanceof Error ? error.message : String(error);
-        this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
-        results.push({ ...candidate, result: "failed", error: message });
-      }
     }
 
     for (const candidate of writableItems) {

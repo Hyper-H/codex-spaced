@@ -152,6 +152,7 @@ export async function generateReviewCards(
       ],
       globallyActiveCardIds
     );
+    await writer.write("cards", `${options.date}.json`, []);
   }
 
   return cards;
@@ -175,11 +176,22 @@ export async function runDailyPipeline(
   const extractions = await extractThreads(repo, writer, options);
   const remainingThreadCount = collected.remainingThreadCount;
   if (remainingThreadCount > 0) {
+    const partialCards = generateCards(extractions);
+    if (partialCards.length > 0) {
+      repo.saveCards(partialCards);
+    }
+    const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
+    repo.removeObsoleteCardsForDate(
+      options.date,
+      [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds])],
+      globallyActiveCardIds
+    );
+    repo.removeDailySummary(options.date);
     return {
       threads,
       extractions,
       summary: null,
-      cards: [],
+      cards: partialCards,
       partialRefresh: true,
       remainingThreadCount
     };
