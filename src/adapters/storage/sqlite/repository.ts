@@ -416,13 +416,16 @@ export class SqliteRepository implements RecallRepository {
       return 0;
     }
 
-    const likeClause = sourceThreadIds.map(() => `source_thread_ids LIKE ?`).join(" OR ");
+    const likeClause = sourceThreadIds.map(() => `source_thread_ids LIKE ? ESCAPE '\\'`).join(" OR ");
     const staleQuery = `
       SELECT card_id
       FROM cards
       WHERE (${likeClause})
     `;
-    const likeValues = sourceThreadIds.map((threadId) => `%|${threadId}|%`);
+    const likeValues = sourceThreadIds.map((threadId) => {
+      const escaped = threadId.replace(/([%_\\])/g, "\\$1");
+      return `%|${escaped}|%`;
+    });
     const staleRows = this.db.prepare(staleQuery).all(...likeValues);
     const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
     const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);
@@ -455,7 +458,6 @@ export class SqliteRepository implements RecallRepository {
           .filter((threadId) => !pruneThreadIds.includes(threadId));
         if (remainingSourceIds.length > 0) {
           const nextSourceIds = `|${remainingSourceIds.join("|")}|`;
-          const nextSourceThreadId = remainingSourceIds[0]!;
           const sourceDates = remainingSourceIds
             .map((threadId) => {
               const row = selectEarliestSourceDate.get(threadId) as Record<string, unknown> | undefined;
@@ -463,6 +465,14 @@ export class SqliteRepository implements RecallRepository {
             })
             .filter((value): value is string => Boolean(value))
             .sort();
+          const nextSourceThreadId = sourceDates.length > 0
+            ? remainingSourceIds
+                .map((threadId) => ({
+                  threadId,
+                  date: String((selectEarliestSourceDate.get(threadId) as Record<string, unknown> | undefined)?.min_date ?? "9999-99-99")
+                }))
+                .sort((left, right) => left.date.localeCompare(right.date) || left.threadId.localeCompare(right.threadId))[0]!.threadId
+            : remainingSourceIds[0]!;
           const currentFirstLearnedAt = String(sourceData?.first_learned_at ?? "");
           const nextFirstLearnedAt = sourceDates[0] ?? currentFirstLearnedAt;
           const currentNextReviewAt = String(sourceData?.next_review_at ?? "");

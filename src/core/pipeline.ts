@@ -195,9 +195,9 @@ export async function runDailyPipeline(
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
-      [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds])],
+      [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds, ...threads.map((thread) => thread.threadId)])],
       globallyActiveCardIds,
-      collected.removedThreadIds
+      [...new Set([...collected.removedThreadIds, ...threads.map((thread) => thread.threadId)])]
     );
     return {
       threads,
