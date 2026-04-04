@@ -86,7 +86,7 @@ export async function collectThreads(
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
-  return { threads, removedThreadIds, remainingThreadCount, deferredExtractions: existingDeferredExtractions };
+  return { threads, removedThreadIds, deferredThreadIds, remainingThreadCount, deferredExtractions: existingDeferredExtractions };
 }
 
 export async function extractThreads(
@@ -156,6 +156,7 @@ export async function generateReviewCards(
       );
     }
     await writer.write("cards", artifactFileName(options.date, options.limit, cards.map((card) => card.cardId), "cards"), cards);
+    return cards.map((card) => repo.getCardById(card.cardId) ?? card);
   } else if (!options.dryRun && cards.length === 0 && !skipCleanup) {
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
@@ -202,12 +203,16 @@ export async function runDailyPipeline(
     if (partialCards.length > 0) {
       repo.saveCards(partialCards, false);
     }
-    const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
+    const globallyActiveCardIds = generateCards([
+      ...repo.listAllExtractions(),
+      ...collected.deferredExtractions
+    ]).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
-      [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds, ...threads.map((thread) => thread.threadId)])],
+      [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds, ...threads.map((thread) => thread.threadId), ...collected.deferredThreadIds])],
       globallyActiveCardIds,
-      [...new Set([...collected.removedThreadIds, ...threads.map((thread) => thread.threadId)])]
+      [...new Set([...collected.removedThreadIds, ...threads.map((thread) => thread.threadId), ...collected.deferredThreadIds])],
+      false
     );
     return {
       threads,
