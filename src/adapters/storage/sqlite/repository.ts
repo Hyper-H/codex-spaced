@@ -401,13 +401,20 @@ export class SqliteRepository implements RecallRepository {
       const cardId = String(row.card_id);
       if (activeCardIds.includes(cardId)) {
         const sourceData = selectSourceThreadIds.get(cardId) as Record<string, unknown> | undefined;
+        const currentSourceIds = String(sourceData?.source_thread_ids ?? "");
+        const currentSourceThreadId = String(sourceData?.source_thread_id ?? "");
         const remainingSourceIds = String(sourceData?.source_thread_ids ?? "")
           .split("|")
           .map((value) => value.trim())
           .filter(Boolean)
           .filter((threadId) => !pruneThreadIds.includes(threadId));
         if (remainingSourceIds.length > 0) {
-          updateSourceThreadIds.run(`|${remainingSourceIds.join("|")}|`, remainingSourceIds[0]!, cardId);
+          const nextSourceIds = `|${remainingSourceIds.join("|")}|`;
+          const nextSourceThreadId = remainingSourceIds[0]!;
+          if (currentSourceIds !== nextSourceIds || currentSourceThreadId !== nextSourceThreadId) {
+            updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, cardId);
+            this.markSyncPending("card", cardId, date);
+          }
           continue;
         }
       }

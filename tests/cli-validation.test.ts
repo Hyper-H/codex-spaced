@@ -452,6 +452,42 @@ test("pure dry-run preview paths do not create sqlite files", async () => {
   }
 });
 
+test("collect dry-run uses repository-aware batching on a warm database", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-collect-dry-batch-"));
+  const dbPath = join(workspace, "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    await executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath], process.env);
+    const dryRun = await executeCli(
+      ["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath, "--dry-run", "--limit", "1"],
+      process.env
+    ) as Array<{ thread_id: string }>;
+
+    assert.equal(dryRun.length, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("early validation failures still emit structured debug context", async () => {
   await assert.rejects(
     async () => {

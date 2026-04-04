@@ -87,3 +87,24 @@ test("extractLearning derives resolution from earlier assistant turns", () => {
 
   assert.match(extraction.resolution, /Reset the OAuth state/);
 });
+
+test("extractLearning parses section bodies that begin on the next line", () => {
+  const extraction = extractLearning({
+    threadId: "t_multiline_section",
+    title: "Multiline section",
+    createdAt: "2026-04-03T18:15:00+08:00",
+    date: "2026-04-03",
+    source: "codex-export",
+    messages: [
+      { role: "user", content: "What changed?" },
+      {
+        role: "assistant",
+        content:
+          "Resolution:\nReset the OAuth state and retry the callback flow.\nTags:\noauth, security"
+      }
+    ]
+  });
+
+  assert.match(extraction.resolution, /Reset the OAuth state/);
+  assert.deepEqual(extraction.tags, ["oauth", "security"]);
+});

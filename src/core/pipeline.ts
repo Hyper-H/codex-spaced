@@ -16,32 +16,28 @@ export async function collectThreads(
   const removedThreadIds = !options.dryRun
     ? repo.removeMissingThreadsForDate(options.date, allThreads.map((thread) => thread.threadId))
     : [];
-  const existingById = options.dryRun
-    ? new Map<string, { title: string; createdAt: string; source: string; messagesJson: string }>()
-    : new Map(
-        repo.listThreadsByDate(options.date).map((existing) => [
-          existing.threadId,
-          {
-            title: existing.title,
-            createdAt: existing.createdAt,
-            source: existing.source,
-            messagesJson: JSON.stringify(existing.messages)
-          }
-        ])
-      );
-  const forceRefreshOrder = options.force && !options.dryRun
+  const existingById = new Map(
+    repo.listThreadsByDate(options.date).map((existing) => [
+      existing.threadId,
+      {
+        title: existing.title,
+        createdAt: existing.createdAt,
+        source: existing.source,
+        messagesJson: JSON.stringify(existing.messages)
+      }
+    ])
+  );
+  const forceRefreshOrder = options.force
     ? new Map(repo.listThreadsForForceRefresh(options.date).map((thread, index) => [thread.threadId, index]))
     : null;
   const candidateThreads = typeof options.limit === "number"
     ? (
-        options.dryRun
-          ? allThreads
-          : options.force
-            ? [...allThreads].sort(
-                (left, right) =>
-                  (forceRefreshOrder?.get(left.threadId) ?? Number.MAX_SAFE_INTEGER) -
-                  (forceRefreshOrder?.get(right.threadId) ?? Number.MAX_SAFE_INTEGER)
-              )
+        options.force
+          ? [...allThreads].sort(
+              (left, right) =>
+                (forceRefreshOrder?.get(left.threadId) ?? Number.MAX_SAFE_INTEGER) -
+                (forceRefreshOrder?.get(right.threadId) ?? Number.MAX_SAFE_INTEGER)
+            )
           : allThreads.filter((thread) => {
               const existing = existingById.get(thread.threadId);
               if (!existing) {

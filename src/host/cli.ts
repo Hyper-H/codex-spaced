@@ -2,6 +2,7 @@ import { Card, DailySummary, assertValidDate } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
 import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewQueue, serializeSummary, serializeThread } from "./serializers.js";
 import { pathToFileURL } from "node:url";
+import { existsSync } from "node:fs";
 import { CliExecutionError, serializeCliError } from "./errors.js";
 import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
@@ -251,8 +252,18 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "collect" && pipelineOptions.dryRun) {
       stage = "collect";
-      const allThreads = await new JsonThreadSource(paths.inputPath).collectByDate(date);
-      const threads = typeof pipelineOptions.limit === "number" ? allThreads.slice(0, pipelineOptions.limit) : allThreads;
+      const threads =
+        existsSync(paths.dbPath)
+          ? await (() => {
+              runtime = createRuntime(paths, env);
+              return runtime.app.collect(pipelineOptions);
+            })()
+          : await (() => {
+              const allThreads = new JsonThreadSource(paths.inputPath).collectByDate(date);
+              return allThreads.then((loaded) =>
+                typeof pipelineOptions.limit === "number" ? loaded.slice(0, pipelineOptions.limit) : loaded
+              );
+            })();
       counts.threads_collected = threads.length;
       return withDebug(threads.map(serializeThread), debugEnabled, {
         ...resolvedDebugMeta,

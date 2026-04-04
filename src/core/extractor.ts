@@ -7,9 +7,36 @@ function cleanLine(value: string): string {
 function parseSection(message: string, name: string): string | null {
   const lines = message.split(/\r?\n/);
   const prefix = `${name.toLowerCase()}:`;
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (typeof line !== "string") {
+      continue;
+    }
     if (line.toLowerCase().startsWith(prefix)) {
-      return line.slice(prefix.length).trim() || null;
+      const inline = line.slice(prefix.length).trim();
+      if (inline) {
+        return inline;
+      }
+
+      const collected: string[] = [];
+      for (let nextIndex = index + 1; nextIndex < lines.length; nextIndex += 1) {
+        const nextLine = lines[nextIndex];
+        if (typeof nextLine !== "string") {
+          continue;
+        }
+        const trimmedNextLine = nextLine.trim();
+        if (!trimmedNextLine) {
+          if (collected.length > 0) {
+            break;
+          }
+          continue;
+        }
+        if (/^[A-Za-z][A-Za-z ]+:/.test(trimmedNextLine)) {
+          break;
+        }
+        collected.push(trimmedNextLine);
+      }
+      return collected.length > 0 ? collected.join(" ") : null;
     }
   }
   return null;
