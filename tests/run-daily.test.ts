@@ -209,6 +209,95 @@ test("collectThreads still reimports changed existing threads when limit is used
   }
 });
 
+test("limited collect invalidates deferred changed threads", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-deferred-invalidate-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    repo.saveExtractions([
+      {
+        threadId: "t1",
+        date: "2026-04-03",
+        problem: "one",
+        resolution: "done",
+        learnedPoints: ["one"],
+        reviewWorthyPoints: [],
+        worthRecording: true,
+        tags: ["tag"]
+      },
+      {
+        threadId: "t2",
+        date: "2026-04-03",
+        problem: "two",
+        resolution: "done",
+        learnedPoints: ["two"],
+        reviewWorthyPoints: [],
+        worthRecording: true,
+        tags: ["tag"]
+      }
+    ]);
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1 updated",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2 updated",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(repo.listExtractionsByDate("2026-04-03").length, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("forced limited refresh batches advance across threads", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-force-limit-"));
   const dbPath = join(workspace, "cache", "test.db");

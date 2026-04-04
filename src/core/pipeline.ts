@@ -59,11 +59,15 @@ export async function collectThreads(
   const threads = typeof options.limit === "number"
     ? candidateThreads.slice(0, options.limit)
     : candidateThreads;
+  const deferredThreadIds = typeof options.limit === "number"
+    ? candidateThreads.slice(options.limit).map((thread) => thread.threadId)
+    : [];
   const remainingThreadCount = typeof options.limit === "number"
     ? Math.max(0, candidateThreads.length - threads.length)
     : 0;
 
   if (!options.dryRun) {
+    repo.invalidateThreads(deferredThreadIds);
     repo.upsertThreads(threads);
     if (removedThreadIds.length > 0) {
       const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
@@ -72,7 +76,7 @@ export async function collectThreads(
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
-  return { threads, removedThreadIds, remainingThreadCount };
+  return { threads, removedThreadIds: [...new Set([...removedThreadIds, ...deferredThreadIds])], remainingThreadCount };
 }
 
 export async function extractThreads(

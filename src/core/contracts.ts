@@ -42,6 +42,7 @@ export interface ReviewHistoryEntry {
 
 export interface RecallRepository {
   upsertThreads(threads: Thread[]): number;
+  invalidateThreads(threadIds: string[]): void;
   removeMissingThreadsForDate(date: string, activeThreadIds: string[]): string[];
   listThreadsByDate(date: string): Thread[];
   listThreadsForForceRefresh(date: string): Thread[];

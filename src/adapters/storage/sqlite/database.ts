@@ -113,7 +113,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
 function backfillCanonicalKeys(database: DatabaseSync): void {
   const rows = database.prepare(`
-    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids
+    SELECT card_id, question, answer, key_points_json, tags_json, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids
     FROM cards
     ORDER BY created_at ASC, card_id ASC
   `).all().sort((left, right) => {
@@ -131,7 +131,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards
-    SET canonical_key = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
+    SET canonical_key = ?, answer = ?, key_points_json = ?, tags_json = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
     WHERE card_id = ?
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
@@ -204,6 +204,9 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
 
       updateMergedCard.run(
         canonicalKey,
+        String(authoritative.answer ?? ""),
+        String(authoritative.key_points_json ?? "[]"),
+        String(authoritative.tags_json ?? "[]"),
         `|${mergedSourceThreadIds}|`,
         mergedFirstLearnedAt,
         Number(authoritative.review_stage),
@@ -215,6 +218,9 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       );
       seen.set(canonicalKey, {
         ...survivor,
+        answer: String(authoritative.answer ?? ""),
+        key_points_json: String(authoritative.key_points_json ?? "[]"),
+        tags_json: String(authoritative.tags_json ?? "[]"),
         source_thread_ids: `|${mergedSourceThreadIds}|`,
         first_learned_at: mergedFirstLearnedAt,
         review_stage: Number(authoritative.review_stage),

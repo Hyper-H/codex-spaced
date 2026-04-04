@@ -81,6 +81,19 @@ export class SqliteRepository implements RecallRepository {
     return written;
   }
 
+  invalidateThreads(threadIds: string[]): void {
+    if (threadIds.length === 0) {
+      return;
+    }
+
+    const clearThread = this.db.prepare(`UPDATE threads SET extracted_at = NULL WHERE thread_id = ?`);
+    const deleteExtraction = this.db.prepare(`DELETE FROM learning_extractions WHERE thread_id = ?`);
+    for (const threadId of threadIds) {
+      clearThread.run(threadId);
+      deleteExtraction.run(threadId);
+    }
+  }
+
   listThreadsByDate(date: string): Thread[] {
     const statement = this.db.prepare(`
       SELECT thread_id, title, created_at, date, source, messages_json
