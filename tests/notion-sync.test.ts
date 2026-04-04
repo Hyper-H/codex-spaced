@@ -377,6 +377,7 @@ test("surviving merged cards drop removed source thread ids without deletion", a
     const card = repo.getCardById("card_sqlite");
     assert.ok(card);
     assert.equal(card.sourceThreadId, "t_old");
+    assert.equal(card.firstLearnedAt, "2026-04-03");
     assert.ok(repo.listSyncCandidates("2026-04-05").some((candidate) => candidate.entityId === "card_sqlite"));
   } finally {
     db.close();

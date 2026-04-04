@@ -52,7 +52,7 @@ export interface RecallRepository {
   saveDailySummary(summary: DailySummary): void;
   getDailySummary(date: string): DailySummary | null;
   removeDailySummary(date: string): void;
-  saveCards(cards: Card[]): number;
+  saveCards(cards: Card[], queueSync?: boolean): number;
   removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[], pruneThreadIds?: string[]): number;
   listCardsByDate(date: string): Card[];
   listDueCards(date: string): Card[];

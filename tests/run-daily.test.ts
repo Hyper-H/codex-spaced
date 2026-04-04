@@ -194,13 +194,25 @@ test("forced limited refresh batches advance across threads", async () => {
           id: "t1",
           title: "Thread 1",
           createdAt: "2026-04-03T10:00:00+08:00",
-          messages: [{ role: "user", content: "one" }]
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: First thread resolved.\nLearned:\n- One useful concept.\nReview:\nQ: What is one useful concept?\nA: One useful concept."
+            }
+          ]
         },
         {
           id: "t2",
-          title: "Thread 2",
+          title: "Thread 2 updated",
           createdAt: "2026-04-03T11:00:00+08:00",
-          messages: [{ role: "user", content: "two" }]
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Second thread resolved.\nLearned:\n- Two useful concept.\nReview:\nQ: What is two useful concept?\nA: Two useful concept."
+            }
+          ]
         }
       ])
     );
@@ -598,13 +610,25 @@ test("runDailyPipeline marks partial refreshes when limited batches remain", asy
           id: "t1",
           title: "Thread 1",
           createdAt: "2026-04-03T10:00:00+08:00",
-          messages: [{ role: "user", content: "one" }]
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: First thread resolved.\nLearned:\n- One useful concept.\nReview:\nQ: What is one useful concept?\nA: One useful concept."
+            }
+          ]
         },
         {
           id: "t2",
-          title: "Thread 2",
+          title: "Thread 2 updated",
           createdAt: "2026-04-03T11:00:00+08:00",
-          messages: [{ role: "user", content: "two" }]
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Second thread resolved.\nLearned:\n- Two useful concept.\nReview:\nQ: What is two useful concept?\nA: Two useful concept."
+            }
+          ]
         }
       ])
     );
@@ -621,7 +645,101 @@ test("runDailyPipeline marks partial refreshes when limited batches remain", asy
     assert.equal(result.partialRefresh, true);
     assert.equal(result.remainingThreadCount, 1);
     assert.equal(result.summary, null);
-    assert.equal(result.cards.length, 0);
+    assert.equal(result.cards.length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("partial refresh keeps the last complete summary intact", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-partial-summary-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: First thread resolved.\nLearned:\n- One useful concept.\nReview:\nQ: What is one useful concept?\nA: One useful concept."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2 updated",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Second thread resolved.\nLearned:\n- Two useful concept.\nReview:\nQ: What is two useful concept?\nA: Two useful concept."
+            }
+          ]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    const previousSummary = repo.getDailySummary("2026-04-03");
+    assert.ok(previousSummary);
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1 updated",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: First thread resolved.\nLearned:\n- One useful concept.\nReview:\nQ: What is one useful concept?\nA: One useful concept."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Second thread resolved.\nLearned:\n- Two useful concept.\nReview:\nQ: What is two useful concept?\nA: Two useful concept."
+            }
+          ]
+        }
+      ])
+    );
+
+    const partial = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(partial.partialRefresh, true);
+    assert.deepEqual(repo.getDailySummary("2026-04-03"), previousSummary);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

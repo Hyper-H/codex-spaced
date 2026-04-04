@@ -183,7 +183,7 @@ export async function runDailyPipeline(
   if (remainingThreadCount > 0) {
     const partialCards = generateCards(extractions);
     if (partialCards.length > 0) {
-      repo.saveCards(partialCards);
+      repo.saveCards(partialCards, false);
     }
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
@@ -192,7 +192,6 @@ export async function runDailyPipeline(
       globallyActiveCardIds,
       collected.removedThreadIds
     );
-    repo.removeDailySummary(options.date);
     return {
       threads,
       extractions,

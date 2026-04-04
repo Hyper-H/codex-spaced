@@ -394,8 +394,21 @@ export class SqliteRepository implements RecallRepository {
     const staleRows = this.db.prepare(staleQuery).all(...likeValues);
     const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
     const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);
-    const selectSourceThreadIds = this.db.prepare(`SELECT source_thread_ids, source_thread_id FROM cards WHERE card_id = ?`);
-    const updateSourceThreadIds = this.db.prepare(`UPDATE cards SET source_thread_ids = ?, source_thread_id = ? WHERE card_id = ?`);
+    const selectSourceThreadIds = this.db.prepare(`
+      SELECT source_thread_ids, source_thread_id, first_learned_at, review_stage, last_reviewed_at, next_review_at
+      FROM cards
+      WHERE card_id = ?
+    `);
+    const updateSourceThreadIds = this.db.prepare(`
+      UPDATE cards
+      SET source_thread_ids = ?, source_thread_id = ?, first_learned_at = ?, next_review_at = ?
+      WHERE card_id = ?
+    `);
+    const selectEarliestSourceDate = this.db.prepare(`
+      SELECT MIN(date) AS min_date
+      FROM learning_extractions
+      WHERE thread_id = ?
+    `);
 
     for (const row of staleRows) {
       const cardId = String(row.card_id);
@@ -411,8 +424,29 @@ export class SqliteRepository implements RecallRepository {
         if (remainingSourceIds.length > 0) {
           const nextSourceIds = `|${remainingSourceIds.join("|")}|`;
           const nextSourceThreadId = remainingSourceIds[0]!;
-          if (currentSourceIds !== nextSourceIds || currentSourceThreadId !== nextSourceThreadId) {
-            updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, cardId);
+          const sourceDates = remainingSourceIds
+            .map((threadId) => {
+              const row = selectEarliestSourceDate.get(threadId) as Record<string, unknown> | undefined;
+              return row?.min_date ? String(row.min_date) : null;
+            })
+            .filter((value): value is string => Boolean(value))
+            .sort();
+          const currentFirstLearnedAt = String(sourceData?.first_learned_at ?? "");
+          const nextFirstLearnedAt = sourceDates[0] ?? currentFirstLearnedAt;
+          const currentNextReviewAt = String(sourceData?.next_review_at ?? "");
+          const reviewStage = Number(sourceData?.review_stage ?? 0);
+          const lastReviewedAt = sourceData?.last_reviewed_at ? String(sourceData.last_reviewed_at) : null;
+          const nextNextReviewAt =
+            lastReviewedAt === null && reviewStage === 0
+              ? scheduleNextReview(nextFirstLearnedAt, 0)
+              : currentNextReviewAt;
+          if (
+            currentSourceIds !== nextSourceIds ||
+            currentSourceThreadId !== nextSourceThreadId ||
+            currentFirstLearnedAt !== nextFirstLearnedAt ||
+            currentNextReviewAt !== nextNextReviewAt
+          ) {
+            updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, nextFirstLearnedAt, nextNextReviewAt, cardId);
             this.markSyncPending("card", cardId, date);
           }
           continue;
