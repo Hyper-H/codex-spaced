@@ -77,6 +77,19 @@ export class SqliteRepository implements RecallRepository {
     return statement.all(date).map((row) => this.mapThreadRow(row));
   }
 
+  listThreadsForForceRefresh(date: string): Thread[] {
+    const statement = this.db.prepare(`
+      SELECT thread_id, title, created_at, date, source, messages_json, extracted_at
+      FROM threads
+      WHERE date = ?
+      ORDER BY
+        CASE WHEN extracted_at IS NULL THEN 0 ELSE 1 END ASC,
+        extracted_at ASC,
+        created_at ASC
+    `);
+    return statement.all(date).map((row) => this.mapThreadRow(row));
+  }
+
   removeMissingThreadsForDate(date: string, activeThreadIds: string[]): string[] {
     const existing = this.listThreadsByDate(date).map((thread) => thread.threadId);
     const activeSet = new Set(activeThreadIds);

@@ -242,6 +242,39 @@ test("executeCli rejects normalized thread id collisions", async () => {
   }
 });
 
+test("executeCli rejects normalized thread id collisions across different dates in one export", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cross-date-collision-"));
+  const fixturePath = join(workspace, "collision.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "  t_same  ",
+          title: "Day one",
+          createdAt: "2026-04-03T10:30:00+08:00",
+          messages: [{ role: "user", content: "hello" }]
+        },
+        {
+          id: "t_same",
+          title: "Day two",
+          createdAt: "2026-04-04T10:30:00+08:00",
+          messages: [{ role: "assistant", content: "world" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath], process.env),
+      /Duplicate normalized thread_id detected in export/
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli failure diagnostics preserve command and stage context", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-fail-"));
   const fixturePath = join(workspace, "bad-fixture.json");

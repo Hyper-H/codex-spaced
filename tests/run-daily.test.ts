@@ -8,7 +8,7 @@ import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-so
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { RecallApp } from "../src/host/app.js";
-import { collectThreads, previewDailyPipeline, runDailyPipeline } from "../src/core/pipeline.js";
+import { collectThreads, extractThreads, previewDailyPipeline, runDailyPipeline } from "../src/core/pipeline.js";
 import { ArtifactWriter } from "../src/core/contracts.js";
 
 class MemoryWriter implements ArtifactWriter {
@@ -172,6 +172,73 @@ test("collectThreads still reimports changed existing threads when limit is used
     });
     assert.equal(changedBatch.threads.length, 1);
     assert.equal(repo.listUnextractedThreadsByDate("2026-04-03").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("forced limited refresh batches advance across threads", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-force-limit-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const firstCollect = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false,
+      limit: 1
+    });
+    assert.deepEqual(firstCollect.threads.map((thread) => thread.threadId), ["t1"]);
+
+    const firstExtract = await extractThreads(repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false,
+      limit: 1
+    });
+    assert.deepEqual(firstExtract.map((extraction) => extraction.threadId), ["t1"]);
+
+    const secondCollect = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false,
+      limit: 1
+    });
+    assert.deepEqual(secondCollect.threads.map((thread) => thread.threadId), ["t2"]);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

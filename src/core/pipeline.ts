@@ -29,12 +29,19 @@ export async function collectThreads(
           }
         ])
       );
+  const forceRefreshOrder = options.force && !options.dryRun
+    ? new Map(repo.listThreadsForForceRefresh(options.date).map((thread, index) => [thread.threadId, index]))
+    : null;
   const candidateThreads = typeof options.limit === "number"
     ? (
         options.dryRun
           ? allThreads
           : options.force
-            ? allThreads
+            ? [...allThreads].sort(
+                (left, right) =>
+                  (forceRefreshOrder?.get(left.threadId) ?? Number.MAX_SAFE_INTEGER) -
+                  (forceRefreshOrder?.get(right.threadId) ?? Number.MAX_SAFE_INTEGER)
+              )
           : allThreads.filter((thread) => {
               const existing = existingById.get(thread.threadId);
               if (!existing) {
@@ -75,7 +82,7 @@ export async function extractThreads(
 ) {
   assertValidDate(options.date);
   const threads = options.force
-    ? repo.listThreadsByDate(options.date)
+    ? repo.listThreadsForForceRefresh(options.date)
     : repo.listUnextractedThreadsByDate(options.date);
   const selected = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
   const extractions = selected.map((thread) => extractLearning(thread));
@@ -111,26 +118,29 @@ export async function generateReviewCards(
   repo: RecallRepository,
   writer: ArtifactWriter,
   options: DailyPipelineOptions,
-  removedThreadIds: string[] = []
+  removedThreadIds: string[] = [],
+  skipCleanup = false
 ) {
   assertValidDate(options.date);
   const cards = generateCards(repo.listExtractionsByDate(options.date));
 
   if (!options.dryRun && cards.length > 0) {
     repo.saveCards(cards);
-    const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
-    repo.removeObsoleteCardsForDate(
-      options.date,
-      [
-        ...new Set([
-          ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
-          ...removedThreadIds
-        ])
-      ],
-      globallyActiveCardIds
-    );
+    if (!skipCleanup) {
+      const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
+      repo.removeObsoleteCardsForDate(
+        options.date,
+        [
+          ...new Set([
+            ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
+            ...removedThreadIds
+          ])
+        ],
+        globallyActiveCardIds
+      );
+    }
     await writer.write("cards", `${options.date}.json`, cards);
-  } else if (!options.dryRun && cards.length === 0) {
+  } else if (!options.dryRun && cards.length === 0 && !skipCleanup) {
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
@@ -175,7 +185,7 @@ export async function runDailyPipeline(
     };
   }
   const summary = await summarizeThreads(repo, writer, options);
-  const cards = await generateReviewCards(repo, writer, options, collected.removedThreadIds);
+  const cards = await generateReviewCards(repo, writer, options, collected.removedThreadIds, remainingThreadCount > 0);
 
   return {
     threads,

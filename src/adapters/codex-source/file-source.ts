@@ -29,7 +29,7 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
     throw new Error(`Expected an array of threads in ${inputPath}.`);
   }
 
-  return parsed.map((item, index) => {
+  const normalizedThreads = parsed.map((item, index) => {
     if (!item || typeof item !== "object") {
       throw new Error(`Invalid thread at index ${index}.`);
     }
@@ -65,6 +65,16 @@ export async function readRawExport(inputPath: string): Promise<RawExportThread[
 
     return normalized;
   });
+
+  const seenIds = new Set<string>();
+  for (const thread of normalizedThreads) {
+    if (seenIds.has(thread.id)) {
+      throw new Error(`Duplicate normalized thread_id detected in export: ${thread.id}.`);
+    }
+    seenIds.add(thread.id);
+  }
+
+  return normalizedThreads;
 }
 
 export function normalizeThreads(rawThreads: RawExportThread[], targetDate: string): Thread[] {
