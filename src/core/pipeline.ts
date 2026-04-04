@@ -6,8 +6,9 @@ import { dueCards } from "./scheduler.js";
 import { summarizeDay } from "./summarizer.js";
 
 function artifactFileName(date: string, limit: number | undefined, ids: string[], suffix: string): string {
+  const safeIds = ids.map((id) => id.replace(/[^A-Za-z0-9._-]+/g, "_"));
   if (typeof limit === "number" && ids.length > 0) {
-    return `${date}.${ids[0]}-${ids[ids.length - 1]}.${suffix}.json`;
+    return `${date}.${safeIds[0]}-${safeIds[safeIds.length - 1]}.${suffix}.json`;
   }
   return `${date}.json`;
 }

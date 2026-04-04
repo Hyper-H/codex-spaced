@@ -310,6 +310,10 @@ export class SqliteRepository implements RecallRepository {
           existingCard && existingCard.lastReviewedAt === null && existingCard.reviewStage === 0
             ? scheduleNextReview(mergedFirstLearnedAt, 0)
             : existingCard?.nextReviewAt ?? card.nextReviewAt;
+        const mergedSourceThreadId =
+          existingCard && existingCard.firstLearnedAt <= card.firstLearnedAt
+            ? existingCard.sourceThreadId
+            : card.sourceThreadId;
         const mergedStatus =
           existingCard?.status === "suspended"
             ? "suspended"
@@ -333,7 +337,7 @@ export class SqliteRepository implements RecallRepository {
             mergedFirstLearnedAt,
             mergedNextReviewAt,
             mergedStatus,
-            card.sourceThreadId,
+            mergedSourceThreadId,
             mergedSourceThreadIds,
             card.canonicalKey
           );

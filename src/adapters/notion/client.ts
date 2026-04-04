@@ -134,6 +134,15 @@ export class NotionAdapter implements NotionSyncAdapter {
         throw new Error(`Notion database ${databaseId} is missing required status options: ${missingStatuses.join(", ")}`);
       }
     }
+
+    const difficultyProperty = properties.Difficulty;
+    if (requiredProperties.Difficulty === "select") {
+      const difficultyOptions = new Set(((difficultyProperty as { select?: { options?: Array<{ name?: string }> } })?.select?.options ?? []).map((option) => option.name).filter(Boolean));
+      const missingDifficultyOptions = ["good", "easy", "hard", "forgot"].filter((name) => !difficultyOptions.has(name));
+      if (missingDifficultyOptions.length > 0) {
+        throw new Error(`Notion database ${databaseId} is missing required difficulty options: ${missingDifficultyOptions.join(", ")}`);
+      }
+    }
   }
 
   private async upsertPage(remoteId: string | null, body: Record<string, unknown>): Promise<SyncResult> {

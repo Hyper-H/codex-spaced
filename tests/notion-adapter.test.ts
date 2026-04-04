@@ -43,7 +43,7 @@ test("NotionAdapter validates required schemas", async () => {
           "Review Stage": { type: "number" },
           "Last Reviewed At": { type: "date" },
           "Next Review At": { type: "date" },
-          Difficulty: { type: "select" },
+          Difficulty: { type: "select", select: { options: [{ name: "good" }, { name: "easy" }, { name: "hard" }, { name: "forgot" }] } },
           Status: { type: "status", status: { options: [{ name: "Active" }, { name: "Suspended" }] } }
         }
       });
@@ -81,7 +81,7 @@ test("NotionAdapter emits POST and PATCH request shapes", async () => {
             "Review Stage": { type: "number" },
             "Last Reviewed At": { type: "date" },
             "Next Review At": { type: "date" },
-            Difficulty: { type: "select" },
+            Difficulty: { type: "select", select: { options: [{ name: "good" }, { name: "easy" }, { name: "hard" }, { name: "forgot" }] } },
             Status: { type: "status", status: { options: [{ name: "Active" }, { name: "Suspended" }] } }
           }
         });
