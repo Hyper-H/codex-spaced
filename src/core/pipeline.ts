@@ -179,7 +179,7 @@ export async function runDailyPipeline(
     repo,
     writer,
     options,
-    options.force ? threads : undefined
+    options.force || typeof options.limit === "number" ? threads : undefined
   );
   const remainingThreadCount = collected.remainingThreadCount;
   if (remainingThreadCount > 0) {
