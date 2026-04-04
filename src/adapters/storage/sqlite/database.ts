@@ -174,6 +174,10 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
           survivor.last_reviewed_at == null &&
           Number(row.review_stage) > Number(survivor.review_stage));
       const authoritative = duplicateIsMoreAdvanced ? row : survivor;
+      const mergedStatus =
+        String(survivor.status) === "suspended" || String(row.status) === "suspended"
+          ? "suspended"
+          : String(authoritative.status ?? "active");
       const mergedNextReviewAt =
         authoritative.last_reviewed_at == null && Number(authoritative.review_stage) === 0
           ? (String(survivor.next_review_at) <= String(row.next_review_at)
@@ -195,7 +199,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
         mergedNextReviewAt,
         String(authoritative.difficulty ?? "good"),
-        String(authoritative.status ?? "active"),
+        mergedStatus,
         survivorId
       );
       seen.set(canonicalKey, {
@@ -206,7 +210,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         last_reviewed_at: authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
         next_review_at: mergedNextReviewAt,
         difficulty: String(authoritative.difficulty ?? "good"),
-        status: String(authoritative.status ?? "active")
+        status: mergedStatus
       });
       moveReviewHistory.run(survivorId, originalCardId);
 

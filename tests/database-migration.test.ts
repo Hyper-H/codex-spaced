@@ -108,7 +108,7 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       assert.equal(Number(mergedCard?.review_stage), 1);
       assert.equal(String(mergedCard?.last_reviewed_at), "2026-04-04");
       assert.equal(String(mergedCard?.difficulty), "good");
-      assert.equal(String(mergedCard?.status), "active");
+      assert.equal(String(mergedCard?.status), "suspended");
 
       const reviewRows = migrated.prepare(`SELECT DISTINCT card_id FROM review_history`).all();
       assert.equal(reviewRows.length, 1);
@@ -118,6 +118,82 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       assert.equal(syncRows.length, 1);
       assert.equal(String(syncRows[0]?.entity_id), String(cards[0]?.card_id));
       assert.equal(Number(syncRows[0]?.retry_count), 2);
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("openDatabase keeps suspended status when merged duplicates include a suspended card", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-suspended-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_a", "Why use SQLite?", "A", "[]", "[]", "t1", "2026-04-03", 0, null, "2026-04-04", "good", "suspended", "2026-04-03T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_b", "Why use SQLite?", "A", "[]", "[]", "t2", "2026-04-05", 1, "2026-04-06", "2026-04-08", "good", "active", "2026-04-05T00:00:00.000Z");
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const row = migrated.prepare(`SELECT status FROM cards`).get() as Record<string, unknown>;
+      assert.equal(String(row.status), "suspended");
     } finally {
       migrated.close();
     }

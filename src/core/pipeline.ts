@@ -67,7 +67,7 @@ export async function collectThreads(
     repo.upsertThreads(threads);
     if (removedThreadIds.length > 0) {
       const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
-      repo.removeObsoleteCardsForDate(options.date, removedThreadIds, globallyActiveCardIds);
+      repo.removeObsoleteCardsForDate(options.date, removedThreadIds, globallyActiveCardIds, removedThreadIds);
     }
     await writer.write("raw", `${options.date}.json`, threads);
   }
@@ -136,22 +136,24 @@ export async function generateReviewCards(
             ...removedThreadIds
           ])
         ],
-        globallyActiveCardIds
+        globallyActiveCardIds,
+        removedThreadIds
       );
     }
     await writer.write("cards", `${options.date}.json`, cards);
   } else if (!options.dryRun && cards.length === 0 && !skipCleanup) {
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
-    repo.removeObsoleteCardsForDate(
-      options.date,
-      [
-        ...new Set([
-          ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
-          ...removedThreadIds
-        ])
-      ],
-      globallyActiveCardIds
-    );
+      repo.removeObsoleteCardsForDate(
+        options.date,
+        [
+          ...new Set([
+            ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
+            ...removedThreadIds
+          ])
+        ],
+        globallyActiveCardIds,
+        removedThreadIds
+      );
     await writer.write("cards", `${options.date}.json`, []);
   }
 
@@ -184,7 +186,8 @@ export async function runDailyPipeline(
     repo.removeObsoleteCardsForDate(
       options.date,
       [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds])],
-      globallyActiveCardIds
+      globallyActiveCardIds,
+      collected.removedThreadIds
     );
     repo.removeDailySummary(options.date);
     return {

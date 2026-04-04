@@ -271,7 +271,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           threadsCollected: preview.threads.length,
           extractionsGenerated: preview.extractions.length,
           cardsGenerated: preview.cards.length,
-          summary: preview.summary
+          summary: preview.summary,
+          partialRefresh: preview.partialRefresh,
+          remainingThreadCount: preview.remainingThreadCount
         }),
         sync: {
           status: "dry_run",

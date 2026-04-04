@@ -379,26 +379,38 @@ export class SqliteRepository implements RecallRepository {
     return written;
   }
 
-  removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[]): number {
+  removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[], pruneThreadIds: string[] = sourceThreadIds): number {
     if (sourceThreadIds.length === 0) {
       return 0;
     }
 
-    const activePlaceholders = activeCardIds.length > 0 ? activeCardIds.map(() => "?").join(", ") : "";
     const likeClause = sourceThreadIds.map(() => `source_thread_ids LIKE ?`).join(" OR ");
     const staleQuery = `
       SELECT card_id
       FROM cards
       WHERE (${likeClause})
-        ${activeCardIds.length > 0 ? `AND card_id NOT IN (${activePlaceholders})` : ""}
     `;
     const likeValues = sourceThreadIds.map((threadId) => `%|${threadId}|%`);
-    const staleRows = this.db.prepare(staleQuery).all(...likeValues, ...activeCardIds);
+    const staleRows = this.db.prepare(staleQuery).all(...likeValues);
     const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
     const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);
+    const selectSourceThreadIds = this.db.prepare(`SELECT source_thread_ids, source_thread_id FROM cards WHERE card_id = ?`);
+    const updateSourceThreadIds = this.db.prepare(`UPDATE cards SET source_thread_ids = ?, source_thread_id = ? WHERE card_id = ?`);
 
     for (const row of staleRows) {
       const cardId = String(row.card_id);
+      if (activeCardIds.includes(cardId)) {
+        const sourceData = selectSourceThreadIds.get(cardId) as Record<string, unknown> | undefined;
+        const remainingSourceIds = String(sourceData?.source_thread_ids ?? "")
+          .split("|")
+          .map((value) => value.trim())
+          .filter(Boolean)
+          .filter((threadId) => !pruneThreadIds.includes(threadId));
+        if (remainingSourceIds.length > 0) {
+          updateSourceThreadIds.run(`|${remainingSourceIds.join("|")}|`, remainingSourceIds[0]!, cardId);
+          continue;
+        }
+      }
       const syncState = this.getSyncState("card", cardId);
       if (syncState?.remoteId) {
         this.markSyncDeleted("card", cardId, date);

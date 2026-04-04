@@ -305,9 +305,78 @@ test("later-day duplicate concepts survive earlier-day stale-card cleanup", asyn
         status: "active"
       }
     ]);
+    repo.saveCards([
+      {
+        cardId: "card_sqlite_new",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t-new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
 
     repo.removeObsoleteCardsForDate("2026-04-03", ["t-old"], ["card_sqlite"]);
     assert.ok(repo.getCardById("card_sqlite"));
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("surviving merged cards drop removed source thread ids without deletion", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-source-prune-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_sqlite",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t_old",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.saveCards([
+      {
+        cardId: "card_sqlite_new",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because.",
+        keyPoints: ["Point"],
+        tags: ["sqlite"],
+        sourceThreadId: "t_new",
+        firstLearnedAt: "2026-04-05",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-06",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    repo.removeObsoleteCardsForDate("2026-04-05", ["t_new"], ["card_sqlite"]);
+    const card = repo.getCardById("card_sqlite");
+    assert.ok(card);
+    assert.equal(card.sourceThreadId, "t_old");
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

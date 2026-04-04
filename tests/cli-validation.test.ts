@@ -393,6 +393,44 @@ test("run daily CLI output includes partial refresh metadata", async () => {
   }
 });
 
+test("run daily dry-run CLI output includes partial refresh metadata", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-dry-partial-"));
+  const fixturePath = join(workspace, "fixture.json");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const result = await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--input", fixturePath, "--dry-run", "--limit", "1"],
+      process.env
+    ) as {
+      partial_refresh: boolean;
+      remaining_thread_count: number;
+    };
+
+    assert.equal(result.partial_refresh, true);
+    assert.equal(result.remaining_thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("pure dry-run preview paths do not create sqlite files", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-db-"));
   const dbPath = join(workspace, "nested", "cache", "test.db");
