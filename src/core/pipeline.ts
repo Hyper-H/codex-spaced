@@ -211,7 +211,7 @@ export async function runDailyPipeline(
       options.date,
       [...new Set([...extractions.map((extraction) => extraction.threadId), ...collected.removedThreadIds, ...threads.map((thread) => thread.threadId), ...collected.deferredThreadIds])],
       globallyActiveCardIds,
-      [...new Set([...collected.removedThreadIds, ...threads.map((thread) => thread.threadId), ...collected.deferredThreadIds])],
+      [...new Set([...collected.removedThreadIds, ...threads.map((thread) => thread.threadId)])],
       false
     );
     return {

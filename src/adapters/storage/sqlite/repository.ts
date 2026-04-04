@@ -336,7 +336,7 @@ export class SqliteRepository implements RecallRepository {
         const existingSyncState = this.getSyncState("card", String(existing.card_id));
         const existingSourceIdsValue = existingSourceThreadIds.get(String(existing.card_id)) as Record<string, unknown> | undefined;
         const mergedSourceThreadIds = `|${[...new Set(
-          `${String(existingSourceIdsValue?.source_thread_ids ?? `|${existingCard?.sourceThreadId ?? card.sourceThreadId}|`)}|${card.sourceThreadId}|`
+          `${String(existingSourceIdsValue?.source_thread_ids ?? `|${existingCard?.sourceThreadId ?? card.sourceThreadId}|`)}|${card.sourceThreadIds.join("|")}|`
             .split("|")
             .map((value) => value.trim())
             .filter(Boolean)
@@ -399,7 +399,8 @@ export class SqliteRepository implements RecallRepository {
           toJson(existingById.tags) === toJson(card.tags) &&
           existingById.firstLearnedAt === card.firstLearnedAt &&
           existingById.nextReviewAt === card.nextReviewAt &&
-          existingById.status === card.status
+          existingById.status === card.status &&
+          existingById.sourceThreadIds.join("|") === card.sourceThreadIds.join("|")
         ) {
           if (queueSync && (!existingSyncState || existingSyncState.status === "deferred")) {
             this.markSyncPending("card", card.cardId, card.firstLearnedAt);
@@ -418,7 +419,7 @@ export class SqliteRepository implements RecallRepository {
           toJson(card.keyPoints),
           toJson(card.tags),
           card.sourceThreadId,
-          `|${card.sourceThreadId}|`,
+          `|${card.sourceThreadIds.join("|")}|`,
           card.firstLearnedAt,
           card.reviewStage,
           card.lastReviewedAt,
@@ -630,7 +631,7 @@ export class SqliteRepository implements RecallRepository {
     const syncRows = this.db.prepare(`
       SELECT entity_type, entity_id, status, remote_id, mutation_date, deleted
       FROM sync_state
-      WHERE status IN ('pending', 'failed')
+      WHERE status IN ('pending', 'failed', 'deferred')
     `).all();
     const candidates: SyncCandidate[] = [];
 
@@ -676,7 +677,7 @@ export class SqliteRepository implements RecallRepository {
         });
         continue;
       }
-      if (card) {
+      if (card && String(row.status) !== "deferred") {
         const effectiveDate = mutationDate ?? card.lastReviewedAt ?? card.firstLearnedAt;
         if (effectiveDate <= date) {
           candidates.push({
@@ -872,6 +873,10 @@ export class SqliteRepository implements RecallRepository {
       keyPoints: fromJson(String(row.key_points_json)),
       tags: fromJson(String(row.tags_json)),
       sourceThreadId: String(row.source_thread_id),
+      sourceThreadIds: String(row.source_thread_ids ?? `|${row.source_thread_id}|`)
+        .split("|")
+        .map((value) => value.trim())
+        .filter(Boolean),
       firstLearnedAt: String(row.first_learned_at),
       reviewStage: Number(row.review_stage),
       lastReviewedAt: row.last_reviewed_at ? String(row.last_reviewed_at) : null,

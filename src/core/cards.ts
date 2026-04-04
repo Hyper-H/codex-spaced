@@ -18,19 +18,33 @@ function buildCanonicalKey(question: string): string {
 }
 
 function dedupeCards(cards: Card[]): Card[] {
-  const seen = new Set<string>();
-  const results: Card[] = [];
+  const seen = new Map<string, Card>();
 
   for (const card of cards) {
     const key = card.canonicalKey;
-    if (seen.has(key)) {
+    const existing = seen.get(key);
+    if (existing) {
+      const earliest =
+        existing.firstLearnedAt <= card.firstLearnedAt
+          ? existing
+          : card;
+      const latest =
+        existing.firstLearnedAt <= card.firstLearnedAt
+          ? card
+          : existing;
+      seen.set(key, {
+        ...latest,
+        firstLearnedAt: earliest.firstLearnedAt,
+        sourceThreadId: earliest.sourceThreadId,
+        sourceThreadIds: [...new Set([...existing.sourceThreadIds, ...card.sourceThreadIds])],
+        nextReviewAt: earliest.nextReviewAt
+      });
       continue;
     }
-    seen.add(key);
-    results.push(card);
+    seen.set(key, card);
   }
 
-  return results;
+  return [...seen.values()];
 }
 
 export function generateCards(extractions: LearningExtraction[]): Card[] {
@@ -59,6 +73,7 @@ export function generateCards(extractions: LearningExtraction[]): Card[] {
           keyPoints: extraction.learnedPoints.slice(0, 3).filter((pointText) => pointText.length <= 160),
           tags: extraction.tags,
           sourceThreadId: extraction.threadId,
+          sourceThreadIds: [extraction.threadId],
           firstLearnedAt: extraction.date,
           reviewStage: 0,
           lastReviewedAt: null,

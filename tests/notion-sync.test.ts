@@ -223,6 +223,7 @@ test("card updates from a later extraction do not sync on the original day", asy
         keyPoints: ["Original"],
         tags: ["sqlite"],
         sourceThreadId: "t-old",
+        sourceThreadIds: ["t-old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -242,6 +243,7 @@ test("card updates from a later extraction do not sync on the original day", asy
         keyPoints: ["Updated"],
         tags: ["sqlite"],
         sourceThreadId: "t-new",
+        sourceThreadIds: ["t-new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -297,6 +299,7 @@ test("later-day duplicate concepts survive earlier-day stale-card cleanup", asyn
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-old",
+        sourceThreadIds: ["t-old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -314,6 +317,7 @@ test("later-day duplicate concepts survive earlier-day stale-card cleanup", asyn
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-new",
+        sourceThreadIds: ["t-new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -347,6 +351,7 @@ test("surviving merged cards drop removed source thread ids without deletion", a
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t_old",
+        sourceThreadIds: ["t_old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -364,6 +369,7 @@ test("surviving merged cards drop removed source thread ids without deletion", a
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t_new",
+        sourceThreadIds: ["t_new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -401,6 +407,7 @@ test("surviving merged cards requeue on the surviving source date", async () => 
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t_old",
+        sourceThreadIds: ["t_old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -418,6 +425,7 @@ test("surviving merged cards requeue on the surviving source date", async () => 
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t_new",
+        sourceThreadIds: ["t_new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -486,6 +494,7 @@ test("merged duplicate cards are removed when the last source disappears", async
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-old",
+        sourceThreadIds: ["t-old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -503,6 +512,7 @@ test("merged duplicate cards are removed when the last source disappears", async
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-new",
+        sourceThreadIds: ["t-new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -593,6 +603,7 @@ test("schema validation failures do not requeue already archived deletions", asy
         keyPoints: [],
         tags: [],
         sourceThreadId: "t-pending",
+        sourceThreadIds: ["t-pending"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -666,6 +677,7 @@ test("deleted summaries and cards keep remote ids until archive sync runs", asyn
         keyPoints: [],
         tags: [],
         sourceThreadId: "t-delete",
+        sourceThreadIds: ["t-delete"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -693,6 +705,45 @@ test("deleted summaries and cards keep remote ids until archive sync runs", asyn
   }
 });
 
+test("deferred deleted tombstones are archived on later sync", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-deferred-delete-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const adapter = new SuccessfulSyncAdapter();
+  const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), adapter);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_delete",
+        canonicalKey: "delete me",
+        question: "Delete me?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-delete",
+        sourceThreadIds: ["t-delete"],
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.markSyncSuccess("card", "card_delete", "page-delete");
+    repo.markSyncDeferred("card", "card_delete", "2026-04-03", true);
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "success");
+    assert.equal(adapter.archived.includes("page-delete"), true);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("partial card updates do not queue sync when queueSync is false", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-sync-queue-"));
   const dbPath = join(workspace, "cache", "test.db");
@@ -709,6 +760,7 @@ test("partial card updates do not queue sync when queueSync is false", async () 
         keyPoints: [],
         tags: [],
         sourceThreadId: "t-partial",
+        sourceThreadIds: ["t-partial"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -805,6 +857,7 @@ test("partial refresh updates preserve remote ids via deferred sync state", asyn
         keyPoints: ["Old"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -824,6 +877,7 @@ test("partial refresh updates preserve remote ids via deferred sync state", asyn
         keyPoints: ["Updated"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -844,6 +898,7 @@ test("partial refresh updates preserve remote ids via deferred sync state", asyn
         keyPoints: ["Updated"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -876,6 +931,7 @@ test("full reruns requeue cards that were updated during partial refreshes", asy
         keyPoints: ["Old"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -895,6 +951,7 @@ test("full reruns requeue cards that were updated during partial refreshes", asy
         keyPoints: ["New"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -915,6 +972,7 @@ test("full reruns requeue cards that were updated during partial refreshes", asy
         keyPoints: ["New"],
         tags: ["tag"],
         sourceThreadId: "t1",
+        sourceThreadIds: ["t1"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,

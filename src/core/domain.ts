@@ -48,6 +48,7 @@ export interface Card {
   keyPoints: string[];
   tags: string[];
   sourceThreadId: string;
+  sourceThreadIds: string[];
   firstLearnedAt: string;
   reviewStage: number;
   lastReviewedAt: string | null;

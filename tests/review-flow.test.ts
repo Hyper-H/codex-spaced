@@ -87,6 +87,7 @@ test("gradeReview rejects suspended cards", async () => {
         keyPoints: [],
         tags: [],
         sourceThreadId: "t-suspended",
+        sourceThreadIds: ["t-suspended"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,

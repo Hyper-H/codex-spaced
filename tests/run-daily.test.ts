@@ -453,6 +453,7 @@ test("duplicate card merges keep the earliest learned date", async () => {
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-new",
+        sourceThreadIds: ["t-new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -471,6 +472,7 @@ test("duplicate card merges keep the earliest learned date", async () => {
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-old",
+        sourceThreadIds: ["t-old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -505,6 +507,7 @@ test("duplicate card merges preserve suspended status", async () => {
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-old",
+        sourceThreadIds: ["t-old"],
         firstLearnedAt: "2026-04-03",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -523,6 +526,7 @@ test("duplicate card merges preserve suspended status", async () => {
         keyPoints: ["Point"],
         tags: ["sqlite"],
         sourceThreadId: "t-new",
+        sourceThreadIds: ["t-new"],
         firstLearnedAt: "2026-04-05",
         reviewStage: 0,
         lastReviewedAt: null,
@@ -920,6 +924,98 @@ test("partial refresh keeps the last complete summary intact", async () => {
     });
     assert.equal(partial.partialRefresh, true);
     assert.deepEqual(repo.getDailySummary("2026-04-03"), previousSummary);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("partial refresh keeps cards supported only by deferred threads", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-deferred-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: Shared.\nLearned:\n- Shared concept.\nReview:\nQ: Shared?\nA: Shared."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Shared later.\nLearned:\n- Shared concept.\nReview:\nQ: Shared?\nA: Shared."
+            }
+          ]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1 updated",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: Changed.\nLearned:\n- Different concept.\nReview:\nQ: Different?\nA: Different."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2 updated",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Shared later.\nLearned:\n- Shared concept.\nReview:\nQ: Shared?\nA: Shared."
+            }
+          ]
+        }
+      ])
+    );
+
+    const partial = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(partial.partialRefresh, true);
+    assert.ok(repo.listCardsByDate("2026-04-03").length > 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

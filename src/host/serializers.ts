@@ -37,6 +37,7 @@ export function serializeCard(card: Card) {
     key_points: card.keyPoints,
     tags: card.tags,
     source_thread_id: card.sourceThreadId,
+    source_thread_ids: card.sourceThreadIds,
     first_learned_at: card.firstLearnedAt,
     review_stage: card.reviewStage,
     last_reviewed_at: card.lastReviewedAt,

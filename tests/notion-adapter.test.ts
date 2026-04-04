@@ -115,6 +115,7 @@ test("NotionAdapter emits POST and PATCH request shapes", async () => {
       keyPoints: ["Point"],
       tags: ["tag"],
       sourceThreadId: "thread",
+      sourceThreadIds: ["thread"],
       firstLearnedAt: "2026-04-03",
       reviewStage: 0,
       lastReviewedAt: null,
