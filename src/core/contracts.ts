@@ -11,7 +11,7 @@ export interface ArtifactWriter {
 export interface SyncState {
   entityType: "daily_summary" | "card";
   entityId: string;
-  status: "pending" | "success" | "failed";
+  status: "pending" | "success" | "failed" | "deferred";
   remoteId: string | null;
   mutationDate: string | null;
   deleted: boolean;
@@ -63,6 +63,7 @@ export interface RecallRepository {
   listSyncCandidates(date: string): SyncCandidate[];
   getSyncState(entityType: "daily_summary" | "card", entityId: string): SyncState | null;
   markSyncPending(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
+  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
   markSyncDeleted(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void;
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
   markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;

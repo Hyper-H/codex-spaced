@@ -789,6 +789,77 @@ test("full reruns requeue cards first written during partial refreshes", async (
   }
 });
 
+test("partial refresh updates preserve remote ids via deferred sync state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-deferred-remote-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_existing",
+        canonicalKey: "existing card",
+        question: "Existing?",
+        answer: "Old answer.",
+        keyPoints: ["Old"],
+        tags: ["tag"],
+        sourceThreadId: "t1",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.markSyncSuccess("card", "card_existing", "page-existing");
+
+    repo.saveCards([
+      {
+        cardId: "card_existing",
+        canonicalKey: "existing card",
+        question: "Existing?",
+        answer: "Updated answer.",
+        keyPoints: ["Updated"],
+        tags: ["tag"],
+        sourceThreadId: "t1",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ], false);
+    assert.equal(repo.getSyncState("card", "card_existing")?.status, "deferred");
+    assert.equal(repo.getSyncState("card", "card_existing")?.remoteId, "page-existing");
+
+    repo.saveCards([
+      {
+        cardId: "card_existing",
+        canonicalKey: "existing card",
+        question: "Existing?",
+        answer: "Updated answer.",
+        keyPoints: ["Updated"],
+        tags: ["tag"],
+        sourceThreadId: "t1",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ], true);
+    assert.equal(repo.getSyncState("card", "card_existing")?.status, "pending");
+    assert.equal(repo.getSyncState("card", "card_existing")?.remoteId, "page-existing");
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("full reruns requeue cards that were updated during partial refreshes", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-partial-update-"));
   const dbPath = join(workspace, "cache", "test.db");
@@ -832,7 +903,8 @@ test("full reruns requeue cards that were updated during partial refreshes", asy
         status: "active"
       }
     ], false);
-    assert.equal(repo.getSyncState("card", "card_existing"), null);
+    assert.equal(repo.getSyncState("card", "card_existing")?.status, "deferred");
+    assert.equal(repo.getSyncState("card", "card_existing")?.remoteId, "page-existing");
 
     repo.saveCards([
       {

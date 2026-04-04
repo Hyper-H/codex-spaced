@@ -357,9 +357,9 @@ export class SqliteRepository implements RecallRepository {
           if (queueSync) {
             this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
           } else if (existingSyncState) {
-            this.clearSyncState("card", String(existing.card_id));
+            this.markSyncDeferred("card", String(existing.card_id), card.firstLearnedAt);
           }
-        } else if (queueSync && !existingSyncState) {
+        } else if (queueSync && (!existingSyncState || existingSyncState.status === "deferred")) {
           this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
         }
       } else {
@@ -375,8 +375,10 @@ export class SqliteRepository implements RecallRepository {
           existingById.nextReviewAt === card.nextReviewAt &&
           existingById.status === card.status
         ) {
-          if (queueSync && !existingSyncState) {
+          if (queueSync && (!existingSyncState || existingSyncState.status === "deferred")) {
             this.markSyncPending("card", card.cardId, card.firstLearnedAt);
+          } else if (!queueSync && existingSyncState) {
+            this.markSyncDeferred("card", card.cardId, card.firstLearnedAt);
           }
           written += 1;
           continue;
@@ -691,6 +693,35 @@ export class SqliteRepository implements RecallRepository {
         updated_at = excluded.updated_at
     `);
     statement.run(entityType, entityId, current?.remoteId ?? null, mutationDate, current?.retryCount ?? 0, nowIso());
+  }
+
+  markSyncDeferred(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void {
+    const current = this.getSyncState(entityType, entityId);
+    const statement = this.db.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES (?, ?, 'deferred', ?, ?, 0, ?, NULL, ?, NULL, ?)
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+        status = 'deferred',
+        remote_id = excluded.remote_id,
+        mutation_date = excluded.mutation_date,
+        deleted = 0,
+        retry_count = excluded.retry_count,
+        last_success_at = excluded.last_success_at,
+        last_error = NULL,
+        updated_at = excluded.updated_at
+    `);
+    statement.run(
+      entityType,
+      entityId,
+      current?.remoteId ?? null,
+      mutationDate,
+      current?.retryCount ?? 0,
+      current?.lastSuccessAt ?? null,
+      nowIso()
+    );
   }
 
   markSyncDeleted(entityType: "daily_summary" | "card", entityId: string, mutationDate: string): void {

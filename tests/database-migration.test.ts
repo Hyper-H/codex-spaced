@@ -279,6 +279,66 @@ test("openDatabase handles duplicates when one row already uses the stable card 
   }
 });
 
+test("openDatabase backfills missing sync_state bookkeeping columns", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-sync-cols-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        canonical_key TEXT NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const columns = migrated.prepare(`PRAGMA table_info(sync_state)`).all().map((row) => String(row.name));
+      assert.ok(columns.includes("last_error"));
+      assert.ok(columns.includes("updated_at"));
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test("openDatabase keeps authoritative card content when merging duplicates", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-authoritative-"));
   const dbPath = join(workspace, "migration.db");

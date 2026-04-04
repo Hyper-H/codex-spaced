@@ -105,6 +105,8 @@ export function openDatabase(dbPath: string): DatabaseSync {
   addColumnIfMissing(database, "sync_state", "retry_count", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(database, "sync_state", "last_attempt_at", "TEXT");
   addColumnIfMissing(database, "sync_state", "last_success_at", "TEXT");
+  addColumnIfMissing(database, "sync_state", "last_error", "TEXT");
+  addColumnIfMissing(database, "sync_state", "updated_at", "TEXT NOT NULL DEFAULT ''");
   backfillCanonicalKeys(database);
   database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_canonical_key ON cards(canonical_key);`);
 
