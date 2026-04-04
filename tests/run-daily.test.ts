@@ -52,6 +52,37 @@ test("runDaily builds a local learning loop from fixture input", async () => {
   }
 });
 
+test("no-op runDaily reruns do not re-extract the full day", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-noop-full-rerun-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const rerun = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    assert.equal(rerun.extractions.length, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("collectThreads batches through unseen threads when limit is used repeatedly", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-limit-batch-"));
   const dbPath = join(workspace, "cache", "test.db");

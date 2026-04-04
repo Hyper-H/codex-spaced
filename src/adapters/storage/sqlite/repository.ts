@@ -294,6 +294,7 @@ export class SqliteRepository implements RecallRepository {
       const existing = existingByCanonicalKey.get(card.canonicalKey);
       if (existing) {
         const existingCard = this.getCardById(String(existing.card_id));
+        const existingSyncState = this.getSyncState("card", String(existing.card_id));
         const existingSourceIdsValue = existingSourceThreadIds.get(String(existing.card_id)) as Record<string, unknown> | undefined;
         const mergedSourceThreadIds = `|${[...new Set(
           `${String(existingSourceIdsValue?.source_thread_ids ?? `|${existingCard?.sourceThreadId ?? card.sourceThreadId}|`)}|${card.sourceThreadId}|`
@@ -339,9 +340,12 @@ export class SqliteRepository implements RecallRepository {
           if (queueSync) {
             this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
           }
+        } else if (queueSync && !existingSyncState) {
+          this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
         }
       } else {
         const existingById = this.getCardById(card.cardId);
+        const existingSyncState = existingById ? this.getSyncState("card", card.cardId) : null;
         if (
           existingById &&
           existingById.question === card.question &&
@@ -352,6 +356,9 @@ export class SqliteRepository implements RecallRepository {
           existingById.nextReviewAt === card.nextReviewAt &&
           existingById.status === card.status
         ) {
+          if (queueSync && !existingSyncState) {
+            this.markSyncPending("card", card.cardId, card.firstLearnedAt);
+          }
           written += 1;
           continue;
         }

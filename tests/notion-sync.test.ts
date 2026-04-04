@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-source.js";
@@ -656,6 +656,70 @@ test("partial card updates do not queue sync when queueSync is false", async () 
     ], false);
 
     assert.equal(repo.getSyncState("card", "card_partial"), null);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("full reruns requeue cards first written during partial refreshes", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-partial-then-full-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: One.\nLearned:\n- One.\nReview:\nQ: One?\nA: One."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Two.\nLearned:\n- Two.\nReview:\nQ: Two?\nA: Two."
+            }
+          ]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    const partial = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(partial.partialRefresh, true);
+    assert.equal(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "card").length, 0);
+
+    const full = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false
+    });
+    assert.equal(full.partialRefresh, false);
+    assert.ok(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "card").length > 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

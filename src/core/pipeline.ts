@@ -37,28 +37,24 @@ export async function collectThreads(
   const forceRefreshOrder = options.force
     ? new Map(repo.listThreadsForForceRefresh(options.date).map((thread, index) => [thread.threadId, index]))
     : null;
-  const candidateThreads = typeof options.limit === "number"
-    ? (
-        options.force
-          ? [...allThreads].sort(
-              (left, right) =>
-                (forceRefreshOrder?.get(left.threadId) ?? -1) -
-                (forceRefreshOrder?.get(right.threadId) ?? -1)
-            )
-          : allThreads.filter((thread) => {
-              const existing = existingById.get(thread.threadId);
-              if (!existing) {
-                return true;
-              }
-              return (
-                existing.title !== thread.title ||
-                existing.createdAt !== thread.createdAt ||
-                existing.source !== thread.source ||
-                existing.messagesJson !== JSON.stringify(thread.messages)
-              );
-            })
+  const candidateThreads = options.force
+    ? [...allThreads].sort(
+        (left, right) =>
+          (forceRefreshOrder?.get(left.threadId) ?? -1) -
+          (forceRefreshOrder?.get(right.threadId) ?? -1)
       )
-    : allThreads;
+    : allThreads.filter((thread) => {
+        const existing = existingById.get(thread.threadId);
+        if (!existing) {
+          return true;
+        }
+        return (
+          existing.title !== thread.title ||
+          existing.createdAt !== thread.createdAt ||
+          existing.source !== thread.source ||
+          existing.messagesJson !== JSON.stringify(thread.messages)
+        );
+      });
   const threads = typeof options.limit === "number"
     ? candidateThreads.slice(0, options.limit)
     : candidateThreads;
@@ -179,7 +175,12 @@ export async function runDailyPipeline(
 
   const collected = await collectThreads(source, repo, writer, options);
   const threads = collected.threads;
-  const extractions = await extractThreads(repo, writer, options, threads);
+  const extractions = await extractThreads(
+    repo,
+    writer,
+    options,
+    options.force ? threads : undefined
+  );
   const remainingThreadCount = collected.remainingThreadCount;
   if (remainingThreadCount > 0) {
     const partialCards = generateCards(extractions);
