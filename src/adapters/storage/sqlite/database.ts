@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { canonicalizeText } from "../../../core/domain.js";
+import { canonicalizeText, stableCardId } from "../../../core/domain.js";
 
 function addColumnIfMissing(database: DatabaseSync, table: string, column: string, definition: string): void {
   const columns = database
@@ -125,11 +125,13 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
   const moveReviewHistory = database.prepare(`UPDATE review_history SET card_id = ? WHERE card_id = ?`);
+  const renameReviewHistory = database.prepare(`UPDATE review_history SET card_id = ? WHERE card_id = ?`);
   const getSyncState = database.prepare(`
     SELECT entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
     FROM sync_state
     WHERE entity_type = 'card' AND entity_id = ?
   `);
+  const renameSyncState = database.prepare(`UPDATE sync_state SET entity_id = ? WHERE entity_type = 'card' AND entity_id = ?`);
   const upsertSyncState = database.prepare(`
     INSERT INTO sync_state (
       entity_type, entity_id, status, remote_id, retry_count, last_attempt_at, last_success_at, last_error, updated_at
@@ -148,12 +150,13 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   const seen = new Map<string, Record<string, unknown>>();
 
   for (const row of rows) {
-    const cardId = String(row.card_id);
+    const originalCardId = String(row.card_id);
     const canonicalKey = canonicalizeText(String(row.question));
     if (!canonicalKey) {
-      remove.run(cardId);
+      remove.run(originalCardId);
       continue;
     }
+    const stableId = stableCardId(String(row.question));
     const sourceThreadIds = String(row.source_thread_ids || `|${String(row.source_thread_id)}|`);
     const survivor = seen.get(canonicalKey);
     if (survivor) {
@@ -205,10 +208,10 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         difficulty: String(authoritative.difficulty ?? "good"),
         status: String(authoritative.status ?? "active")
       });
-      moveReviewHistory.run(survivorId, cardId);
+      moveReviewHistory.run(survivorId, originalCardId);
 
       const survivorSync = getSyncState.get(survivorId) as Record<string, unknown> | undefined;
-      const duplicateSync = getSyncState.get(cardId) as Record<string, unknown> | undefined;
+      const duplicateSync = getSyncState.get(originalCardId) as Record<string, unknown> | undefined;
       if (duplicateSync) {
         const mergedStatus =
           duplicateSync.status === "failed" || survivorSync?.status === "failed"
@@ -256,17 +259,23 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
           mergedLastError,
           mergedUpdatedAt
         );
-        deleteSyncState.run(cardId);
+        deleteSyncState.run(originalCardId);
       }
 
-      remove.run(cardId);
+      remove.run(originalCardId);
       continue;
+    }
+    if (stableId !== originalCardId) {
+      database.prepare(`UPDATE cards SET card_id = ? WHERE card_id = ?`).run(stableId, originalCardId);
+      renameReviewHistory.run(stableId, originalCardId);
+      renameSyncState.run(stableId, originalCardId);
     }
     seen.set(canonicalKey, {
       ...row,
+      card_id: stableId,
       source_thread_ids: sourceThreadIds
     });
-    database.prepare(`UPDATE cards SET source_thread_ids = ? WHERE card_id = ?`).run(sourceThreadIds, cardId);
-    updateCanonical.run(canonicalKey, cardId);
+    database.prepare(`UPDATE cards SET source_thread_ids = ? WHERE card_id = ?`).run(sourceThreadIds, stableId);
+    updateCanonical.run(canonicalKey, stableId);
   }
 }

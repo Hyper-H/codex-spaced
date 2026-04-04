@@ -11,6 +11,20 @@ function fromJson<T>(value: string): T {
   return JSON.parse(value) as T;
 }
 
+function comparableSummary(summary: DailySummary) {
+  return {
+    date: summary.date,
+    title: summary.title,
+    summary: summary.summary,
+    topics: summary.topics,
+    keyLearnings: summary.keyLearnings,
+    problemsSolved: summary.problemsSolved,
+    weakPoints: summary.weakPoints,
+    reviewSuggestions: summary.reviewSuggestions,
+    threadsCount: summary.threadsCount
+  };
+}
+
 export class SqliteRepository implements RecallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -202,6 +216,10 @@ export class SqliteRepository implements RecallRepository {
   }
 
   saveDailySummary(summary: DailySummary): void {
+    const existing = this.getDailySummary(summary.date);
+    if (existing && toJson(comparableSummary(existing)) === toJson(comparableSummary(summary))) {
+      return;
+    }
     const statement = this.db.prepare(`
       INSERT INTO daily_summaries (date, title, summary_json, generated_at)
       VALUES (?, ?, ?, ?)

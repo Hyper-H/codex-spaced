@@ -160,7 +160,7 @@ export class RecallApp {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      for (const candidate of items) {
+      for (const candidate of writableItems) {
         this.repo.markSyncFailure(candidate.entityType, candidate.entityId, message);
         results.push({ ...candidate, result: "failed", error: message });
       }

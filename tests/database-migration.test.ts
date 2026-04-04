@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { stableCardId } from "../src/core/domain.js";
 
 test("openDatabase merges duplicate canonical cards instead of dropping history and sync state", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-migration-"));
@@ -98,6 +99,7 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       const cards = migrated.prepare(`SELECT card_id, canonical_key, first_learned_at FROM cards`).all();
       assert.equal(cards.length, 1);
       assert.equal(String(cards[0]?.first_learned_at), "2026-04-03");
+      assert.equal(String(cards[0]?.card_id), stableCardId("Why use SQLite?"));
       const mergedCard = migrated.prepare(`
         SELECT review_stage, last_reviewed_at, difficulty, status
         FROM cards
@@ -120,6 +122,6 @@ test("openDatabase merges duplicate canonical cards instead of dropping history 
       migrated.close();
     }
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

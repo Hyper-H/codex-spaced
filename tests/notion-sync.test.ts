@@ -427,6 +427,58 @@ test("schema validation failures mark pending sync rows as failed", async () => 
   }
 });
 
+test("schema validation failures do not requeue already archived deletions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-schema-delete-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const adapter = new SchemaFailingSyncAdapter();
+  const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), adapter);
+
+  try {
+    repo.saveDailySummary({
+      date: "2026-04-03",
+      title: "Summary",
+      summary: "Summary",
+      topics: [],
+      keyLearnings: [],
+      problemsSolved: [],
+      weakPoints: [],
+      reviewSuggestions: [],
+      threadsCount: 0,
+      generatedAt: "2026-04-03T00:00:00.000Z"
+    });
+    repo.markSyncSuccess("daily_summary", "2026-04-03", "page-summary");
+    repo.removeDailySummary("2026-04-03");
+    repo.saveCards([
+      {
+        cardId: "card_pending",
+        canonicalKey: "pending card",
+        question: "Pending?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-pending",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.status, "failed");
+    assert.equal(adapter.archived.includes("page-summary"), true);
+    assert.equal(repo.getSyncState("daily_summary", "2026-04-03"), null);
+    assert.equal(repo.getSyncState("card", "card_pending")?.status, "failed");
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("empty sync batches short-circuit before schema validation", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-empty-"));
   const dbPath = join(workspace, "cache", "test.db");
@@ -534,6 +586,39 @@ test("no-op daily reruns do not re-queue unchanged cards", async () => {
       debug: false
     });
     assert.equal(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "card").length, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("no-op daily reruns do not re-queue unchanged summaries", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-noop-summary-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const source = new JsonThreadSource(inputPath);
+  const writer = new MemoryWriter();
+  const app = new RecallApp(source, repo, writer, new SuccessfulSyncAdapter());
+
+  try {
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    await app.sync("2026-04-03", false);
+    assert.equal(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "daily_summary").length, 0);
+
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "daily_summary").length, 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
