@@ -74,7 +74,9 @@ export function serializeDailyRun(result: DailyRunResult) {
     threads_collected: result.threadsCollected,
     extractions_generated: result.extractionsGenerated,
     cards_generated: result.cardsGenerated,
-    summary: result.summary ? serializeSummary(result.summary) : null
+    summary: result.summary ? serializeSummary(result.summary) : null,
+    partial_refresh: result.partialRefresh ?? false,
+    remaining_thread_count: result.remainingThreadCount ?? 0
   };
 }
 

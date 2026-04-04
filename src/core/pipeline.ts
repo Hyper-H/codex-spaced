@@ -194,17 +194,20 @@ export async function previewDailyPipeline(
   assertValidDate(options.date);
   const threads = await source.collectByDate(options.date, options.limit);
   const limitedThreads = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
+  const remainingThreadCount = typeof options.limit === "number"
+    ? Math.max(0, threads.length - limitedThreads.length)
+    : 0;
   const extractions = limitedThreads.map((thread) => extractLearning(thread));
-  const summary = summarizeDay(options.date, extractions);
-  const cards = generateCards(extractions);
+  const summary = remainingThreadCount > 0 ? null : summarizeDay(options.date, extractions);
+  const cards = remainingThreadCount > 0 ? [] : generateCards(extractions);
 
   return {
     threads: limitedThreads,
     extractions,
     summary,
     cards,
-    partialRefresh: false,
-    remainingThreadCount: 0
+    partialRefresh: remainingThreadCount > 0,
+    remainingThreadCount
   };
 }
 

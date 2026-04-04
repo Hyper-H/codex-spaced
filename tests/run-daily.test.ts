@@ -8,7 +8,7 @@ import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-so
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { RecallApp } from "../src/host/app.js";
-import { collectThreads, runDailyPipeline } from "../src/core/pipeline.js";
+import { collectThreads, previewDailyPipeline, runDailyPipeline } from "../src/core/pipeline.js";
 import { ArtifactWriter } from "../src/core/contracts.js";
 
 class MemoryWriter implements ArtifactWriter {
@@ -557,6 +557,44 @@ test("runDailyPipeline marks partial refreshes when limited batches remain", asy
     assert.equal(result.cards.length, 0);
   } finally {
     db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("previewDailyPipeline marks partial refreshes for limited dry-runs", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-preview-partial-"));
+  const fixturePath = join(workspace, "fixture.json");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    const result = await previewDailyPipeline(source, {
+      date: "2026-04-03",
+      limit: 1
+    });
+
+    assert.equal(result.partialRefresh, true);
+    assert.equal(result.remainingThreadCount, 1);
+    assert.equal(result.summary, null);
+    assert.equal(result.cards.length, 0);
+  } finally {
     await rm(workspace, { recursive: true, force: true });
   }
 });
