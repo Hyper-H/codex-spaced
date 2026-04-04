@@ -76,7 +76,7 @@ export async function collectThreads(
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
-  return { threads, removedThreadIds: [...new Set([...removedThreadIds, ...deferredThreadIds])], remainingThreadCount };
+  return { threads, removedThreadIds, remainingThreadCount };
 }
 
 export async function extractThreads(

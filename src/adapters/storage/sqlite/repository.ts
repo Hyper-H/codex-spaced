@@ -356,6 +356,8 @@ export class SqliteRepository implements RecallRepository {
           );
           if (queueSync) {
             this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
+          } else if (existingSyncState) {
+            this.clearSyncState("card", String(existing.card_id));
           }
         } else if (queueSync && !existingSyncState) {
           this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);

@@ -292,6 +292,14 @@ test("limited collect invalidates deferred changed threads", async () => {
       limit: 1
     });
     assert.equal(repo.listExtractionsByDate("2026-04-03").length, 0);
+    const collected = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.deepEqual(collected.removedThreadIds, []);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
