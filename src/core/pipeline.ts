@@ -33,6 +33,8 @@ export async function collectThreads(
     ? (
         options.dryRun
           ? allThreads
+          : options.force
+            ? allThreads
           : allThreads.filter((thread) => {
               const existing = existingById.get(thread.threadId);
               if (!existing) {

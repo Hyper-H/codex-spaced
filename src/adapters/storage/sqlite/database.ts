@@ -59,6 +59,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       key_points_json TEXT NOT NULL,
       tags_json TEXT NOT NULL,
       source_thread_id TEXT NOT NULL,
+      source_thread_ids TEXT NOT NULL DEFAULT '',
       first_learned_at TEXT NOT NULL,
       review_stage INTEGER NOT NULL,
       last_reviewed_at TEXT,
@@ -97,6 +98,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
   `);
 
   addColumnIfMissing(database, "cards", "canonical_key", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "cards", "source_thread_ids", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, "sync_state", "remote_id", "TEXT");
   addColumnIfMissing(database, "sync_state", "mutation_date", "TEXT");
   addColumnIfMissing(database, "sync_state", "deleted", "INTEGER NOT NULL DEFAULT 0");
@@ -111,14 +113,14 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
 function backfillCanonicalKeys(database: DatabaseSync): void {
   const rows = database.prepare(`
-    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status
+    SELECT card_id, question, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids
     FROM cards
     ORDER BY created_at ASC, card_id ASC
   `).all();
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards
-    SET canonical_key = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
+    SET canonical_key = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
     WHERE card_id = ?
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
@@ -152,6 +154,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       remove.run(cardId);
       continue;
     }
+    const sourceThreadIds = String(row.source_thread_ids || `|${String(row.source_thread_id)}|`);
     const survivor = seen.get(canonicalKey);
     if (survivor) {
       const survivorId = String(survivor.card_id);
@@ -174,9 +177,16 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
               ? String(survivor.next_review_at)
               : String(row.next_review_at))
           : String(authoritative.next_review_at);
+      const mergedSourceThreadIds = [...new Set(
+        `${String(survivor.source_thread_ids || `|${String(survivor.source_thread_id)}|`)}${sourceThreadIds}`
+          .split("|")
+          .map((value) => value.trim())
+          .filter(Boolean)
+      )].join("|");
 
       updateMergedCard.run(
         canonicalKey,
+        `|${mergedSourceThreadIds}|`,
         mergedFirstLearnedAt,
         Number(authoritative.review_stage),
         authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
@@ -187,6 +197,7 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       );
       seen.set(canonicalKey, {
         ...survivor,
+        source_thread_ids: `|${mergedSourceThreadIds}|`,
         first_learned_at: mergedFirstLearnedAt,
         review_stage: Number(authoritative.review_stage),
         last_reviewed_at: authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
@@ -251,7 +262,11 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       remove.run(cardId);
       continue;
     }
-    seen.set(canonicalKey, row);
+    seen.set(canonicalKey, {
+      ...row,
+      source_thread_ids: sourceThreadIds
+    });
+    database.prepare(`UPDATE cards SET source_thread_ids = ? WHERE card_id = ?`).run(sourceThreadIds, cardId);
     updateCanonical.run(canonicalKey, cardId);
   }
 }

@@ -134,6 +134,12 @@ export function assertValidDate(date: string): void {
 }
 
 export function assertValidTimestamp(timestamp: string): void {
+  const isoWithoutTimezone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+  const hasExplicitTimezone =
+    /(?:Z|[+-]\d{2}:\d{2}|[+-]\d{4}| GMT| UTC)$/i.test(timestamp);
+  if ((isoWithoutTimezone.test(timestamp) || /^[A-Za-z]{3},/.test(timestamp)) && !hasExplicitTimezone) {
+    throw new Error(`Invalid timestamp: ${timestamp}. Expected an explicit timezone.`);
+  }
   const parsed = new Date(timestamp);
   if (Number.isNaN(parsed.getTime())) {
     throw new Error(`Invalid timestamp: ${timestamp}.`);

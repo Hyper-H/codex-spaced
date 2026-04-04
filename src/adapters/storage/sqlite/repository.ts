@@ -221,16 +221,17 @@ export class SqliteRepository implements RecallRepository {
     const insertStatement = this.db.prepare(`
       INSERT INTO cards (
         card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
-        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        source_thread_ids, first_learned_at, review_stage, last_reviewed_at, next_review_at,
         difficulty, status, created_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(card_id) DO UPDATE SET
         canonical_key = excluded.canonical_key,
         question = excluded.question,
         answer = excluded.answer,
         key_points_json = excluded.key_points_json,
         tags_json = excluded.tags_json,
+        source_thread_ids = excluded.source_thread_ids,
         review_stage = excluded.review_stage,
         last_reviewed_at = excluded.last_reviewed_at,
         next_review_at = excluded.next_review_at,
@@ -246,11 +247,15 @@ export class SqliteRepository implements RecallRepository {
           first_learned_at = ?,
           next_review_at = ?,
           status = ?,
-          source_thread_id = ?
+          source_thread_id = ?,
+          source_thread_ids = ?
       WHERE canonical_key = ?
     `);
     const existingByCanonicalKey = this.db.prepare(`
       SELECT card_id FROM cards WHERE canonical_key = ?
+    `);
+    const existingSourceThreadIds = this.db.prepare(`
+      SELECT source_thread_ids FROM cards WHERE card_id = ?
     `);
     let written = 0;
 
@@ -258,6 +263,13 @@ export class SqliteRepository implements RecallRepository {
       const existing = existingByCanonicalKey.get(card.canonicalKey);
       if (existing) {
         const existingCard = this.getCardById(String(existing.card_id));
+        const existingSourceIdsValue = existingSourceThreadIds.get(String(existing.card_id)) as Record<string, unknown> | undefined;
+        const mergedSourceThreadIds = `|${[...new Set(
+          `${String(existingSourceIdsValue?.source_thread_ids ?? `|${existingCard?.sourceThreadId ?? card.sourceThreadId}|`)}|${card.sourceThreadId}|`
+            .split("|")
+            .map((value) => value.trim())
+            .filter(Boolean)
+        )].join("|")}|`;
         const mergedFirstLearnedAt =
           existingCard && existingCard.firstLearnedAt < card.firstLearnedAt
             ? existingCard.firstLearnedAt
@@ -279,7 +291,7 @@ export class SqliteRepository implements RecallRepository {
           existingCard.firstLearnedAt !== mergedFirstLearnedAt ||
           existingCard.nextReviewAt !== mergedNextReviewAt ||
           existingCard.status !== mergedStatus ||
-          existingCard.sourceThreadId !== card.sourceThreadId;
+          String(existingSourceIdsValue?.source_thread_ids ?? "") !== mergedSourceThreadIds;
         if (shouldUpdate) {
           updateExistingByCanonicalKey.run(
             card.question,
@@ -290,6 +302,7 @@ export class SqliteRepository implements RecallRepository {
             mergedNextReviewAt,
             mergedStatus,
             card.sourceThreadId,
+            mergedSourceThreadIds,
             card.canonicalKey
           );
           this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
@@ -318,6 +331,7 @@ export class SqliteRepository implements RecallRepository {
           toJson(card.keyPoints),
           toJson(card.tags),
           card.sourceThreadId,
+          `|${card.sourceThreadId}|`,
           card.firstLearnedAt,
           card.reviewStage,
           card.lastReviewedAt,
@@ -339,17 +353,17 @@ export class SqliteRepository implements RecallRepository {
       return 0;
     }
 
-    const threadPlaceholders = sourceThreadIds.map(() => "?").join(", ");
     const activePlaceholders = activeCardIds.length > 0 ? activeCardIds.map(() => "?").join(", ") : "";
+    const likeClause = sourceThreadIds.map(() => `source_thread_ids LIKE ?`).join(" OR ");
     const staleQuery = `
       SELECT card_id
       FROM cards
-      WHERE source_thread_id IN (${threadPlaceholders})
+      WHERE (${likeClause})
         ${activeCardIds.length > 0 ? `AND card_id NOT IN (${activePlaceholders})` : ""}
     `;
-    const staleRows = this.db.prepare(staleQuery).all(...sourceThreadIds, ...activeCardIds);
+    const likeValues = sourceThreadIds.map((threadId) => `%|${threadId}|%`);
+    const staleRows = this.db.prepare(staleQuery).all(...likeValues, ...activeCardIds);
     const deleteCard = this.db.prepare(`DELETE FROM cards WHERE card_id = ?`);
-    const deleteSyncState = this.db.prepare(`DELETE FROM sync_state WHERE entity_type = 'card' AND entity_id = ?`);
     const deleteReviewHistory = this.db.prepare(`DELETE FROM review_history WHERE card_id = ?`);
 
     for (const row of staleRows) {
