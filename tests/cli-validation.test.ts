@@ -97,6 +97,33 @@ test("executeCli preserves the export local date near midnight", async () => {
   }
 });
 
+test("executeCli rejects parseable timestamps without explicit timezone", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-tz-"));
+  const fixturePath = join(workspace, "no-tz.json");
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "no_tz",
+          title: "No timezone",
+          createdAt: "2026/04/03 00:15:00",
+          messages: [{ role: "user", content: "hello" }]
+        }
+      ])
+    );
+
+    await assert.rejects(
+      () => executeCli(["collect", "--date", "2026-04-03", "--input", fixturePath, "--db", dbPath], process.env),
+      /explicit timezone/
+    );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("executeCli rejects malformed top-level thread fields", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-top-"));
   const fixturePath = join(workspace, "bad-top-level.json");

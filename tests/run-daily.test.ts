@@ -257,6 +257,58 @@ test("forced limited refresh batches advance across threads", async () => {
   }
 });
 
+test("forced limited daily runs extract the same batch they collect", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-force-match-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "one" }]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "two" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+
+    const result = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false,
+      limit: 1
+    });
+
+    assert.equal(result.threads.length, 1);
+    assert.equal(result.extractions.length, 1);
+    assert.equal(result.threads[0]?.threadId, result.extractions[0]?.threadId);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("duplicate card merges keep the earliest learned date", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-duplicate-card-"));
   const dbPath = join(workspace, "cache", "test.db");

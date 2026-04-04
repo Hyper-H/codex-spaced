@@ -81,12 +81,13 @@ export async function collectThreads(
 export async function extractThreads(
   repo: RecallRepository,
   writer: ArtifactWriter,
-  options: DailyPipelineOptions
+  options: DailyPipelineOptions,
+  selectedThreads?: ReturnType<RecallRepository["listThreadsByDate"]>
 ) {
   assertValidDate(options.date);
-  const threads = options.force
+  const threads = selectedThreads ?? (options.force
     ? repo.listThreadsForForceRefresh(options.date)
-    : repo.listUnextractedThreadsByDate(options.date);
+    : repo.listUnextractedThreadsByDate(options.date));
   const selected = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
   const extractions = selected.map((thread) => extractLearning(thread));
 
@@ -178,7 +179,7 @@ export async function runDailyPipeline(
 
   const collected = await collectThreads(source, repo, writer, options);
   const threads = collected.threads;
-  const extractions = await extractThreads(repo, writer, options);
+  const extractions = await extractThreads(repo, writer, options, threads);
   const remainingThreadCount = collected.remainingThreadCount;
   if (remainingThreadCount > 0) {
     const partialCards = generateCards(extractions);

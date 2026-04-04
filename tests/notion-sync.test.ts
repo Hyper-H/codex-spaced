@@ -630,6 +630,38 @@ test("deleted summaries and cards keep remote ids until archive sync runs", asyn
   }
 });
 
+test("partial card updates do not queue sync when queueSync is false", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-sync-queue-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_partial",
+        canonicalKey: "partial card",
+        question: "Partial?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-partial",
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ], false);
+
+    assert.equal(repo.getSyncState("card", "card_partial"), null);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("no-op daily reruns do not re-queue unchanged cards", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-noop-rerun-"));
   const dbPath = join(workspace, "cache", "test.db");

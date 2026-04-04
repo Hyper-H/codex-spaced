@@ -248,7 +248,7 @@ export class SqliteRepository implements RecallRepository {
     this.clearSyncState("daily_summary", date);
   }
 
-  saveCards(cards: Card[]): number {
+  saveCards(cards: Card[], queueSync = true): number {
     const insertStatement = this.db.prepare(`
       INSERT INTO cards (
         card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
@@ -336,7 +336,9 @@ export class SqliteRepository implements RecallRepository {
             mergedSourceThreadIds,
             card.canonicalKey
           );
-          this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
+          if (queueSync) {
+            this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
+          }
         }
       } else {
         const existingById = this.getCardById(card.cardId);
@@ -371,7 +373,9 @@ export class SqliteRepository implements RecallRepository {
           card.status,
           nowIso()
         );
-        this.markSyncPending("card", card.cardId, card.firstLearnedAt);
+        if (queueSync) {
+          this.markSyncPending("card", card.cardId, card.firstLearnedAt);
+        }
       }
       written += 1;
     }
