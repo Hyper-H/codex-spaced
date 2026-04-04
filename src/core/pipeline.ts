@@ -5,6 +5,13 @@ import { extractLearning } from "./extractor.js";
 import { dueCards } from "./scheduler.js";
 import { summarizeDay } from "./summarizer.js";
 
+function artifactFileName(date: string, limit: number | undefined, ids: string[], suffix: string): string {
+  if (typeof limit === "number" && ids.length > 0) {
+    return `${date}.${ids[0]}-${ids[ids.length - 1]}.${suffix}.json`;
+  }
+  return `${date}.json`;
+}
+
 export async function collectThreads(
   source: ThreadSource,
   repo: RecallRepository,
@@ -35,8 +42,8 @@ export async function collectThreads(
         options.force
           ? [...allThreads].sort(
               (left, right) =>
-                (forceRefreshOrder?.get(left.threadId) ?? Number.MAX_SAFE_INTEGER) -
-                (forceRefreshOrder?.get(right.threadId) ?? Number.MAX_SAFE_INTEGER)
+                (forceRefreshOrder?.get(left.threadId) ?? -1) -
+                (forceRefreshOrder?.get(right.threadId) ?? -1)
             )
           : allThreads.filter((thread) => {
               const existing = existingById.get(thread.threadId);
@@ -65,7 +72,7 @@ export async function collectThreads(
       const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
       repo.removeObsoleteCardsForDate(options.date, removedThreadIds, globallyActiveCardIds, removedThreadIds);
     }
-    await writer.write("raw", `${options.date}.json`, threads);
+    await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
   return { threads, removedThreadIds, remainingThreadCount };
@@ -85,7 +92,7 @@ export async function extractThreads(
 
   if (!options.dryRun && extractions.length > 0) {
     repo.saveExtractions(extractions);
-    await writer.write("extracted", `${options.date}.json`, extractions);
+    await writer.write("extracted", artifactFileName(options.date, options.limit, extractions.map((extraction) => extraction.threadId), "extracted"), extractions);
   }
 
   return extractions;
@@ -136,7 +143,7 @@ export async function generateReviewCards(
         removedThreadIds
       );
     }
-    await writer.write("cards", `${options.date}.json`, cards);
+    await writer.write("cards", artifactFileName(options.date, options.limit, cards.map((card) => card.cardId), "cards"), cards);
   } else if (!options.dryRun && cards.length === 0 && !skipCleanup) {
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
       repo.removeObsoleteCardsForDate(
@@ -150,7 +157,7 @@ export async function generateReviewCards(
         globallyActiveCardIds,
         removedThreadIds
       );
-    await writer.write("cards", `${options.date}.json`, []);
+    await writer.write("cards", artifactFileName(options.date, options.limit, [], "cards"), []);
   }
 
   return cards;
