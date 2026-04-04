@@ -93,7 +93,7 @@ test("collectThreads batches through unseen threads when limit is used repeatedl
       debug: false,
       limit: 2
     });
-    assert.deepEqual(firstBatch.map((thread) => thread.threadId), ["t1", "t2"]);
+    assert.deepEqual(firstBatch.threads.map((thread) => thread.threadId), ["t1", "t2"]);
 
     const secondBatch = await collectThreads(source, repo, writer, {
       date: "2026-04-03",
@@ -102,7 +102,7 @@ test("collectThreads batches through unseen threads when limit is used repeatedl
       debug: false,
       limit: 2
     });
-    assert.deepEqual(secondBatch.map((thread) => thread.threadId), ["t3"]);
+    assert.deepEqual(secondBatch.threads.map((thread) => thread.threadId), ["t3"]);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
@@ -170,7 +170,7 @@ test("collectThreads still reimports changed existing threads when limit is used
       debug: false,
       limit: 1
     });
-    assert.equal(changedBatch.length, 1);
+    assert.equal(changedBatch.threads.length, 1);
     assert.equal(repo.listUnextractedThreadsByDate("2026-04-03").length, 1);
   } finally {
     db.close();
@@ -419,6 +419,67 @@ test("regenerating a changed thread removes obsolete cards", async () => {
     });
     assert.equal(repo.listCardsByDate("2026-04-03").length, 0);
     assert.equal(repo.getDailySummary("2026-04-03"), null);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("runDaily removes threads that disappear from the source export", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-missing-thread-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t_keep",
+          title: "Keep",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "keep" }]
+        },
+        {
+          id: "t_remove",
+          title: "Remove",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [{ role: "user", content: "remove" }]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.equal(repo.listThreadsByDate("2026-04-03").length, 2);
+
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t_keep",
+          title: "Keep",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [{ role: "user", content: "keep" }]
+        }
+      ])
+    );
+
+    await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false
+    });
+    assert.deepEqual(repo.listThreadsByDate("2026-04-03").map((thread) => thread.threadId), ["t_keep"]);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

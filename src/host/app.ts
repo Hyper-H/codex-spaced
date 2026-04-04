@@ -17,7 +17,7 @@ export class RecallApp {
   ) {}
 
   async collect(options: DailyPipelineOptions) {
-    return collectThreads(this.source, this.repo, this.writer, options);
+    return (await collectThreads(this.source, this.repo, this.writer, options)).threads;
   }
 
   async extract(options: DailyPipelineOptions) {

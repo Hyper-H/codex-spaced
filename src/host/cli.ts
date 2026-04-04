@@ -392,10 +392,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           entity_type: item.entityType,
           entity_id: item.entityId,
           remote_id: item.remoteId,
+          deleted: item.deleted,
           payload:
-            item.entityType === "daily_summary"
-              ? serializeSummary(item.payload as DailySummary)
-              : serializeCard(item.payload as Card),
+            item.deleted || item.payload === null
+              ? null
+              : item.entityType === "daily_summary"
+                ? serializeSummary(item.payload as DailySummary)
+                : serializeCard(item.payload as Card),
           result: item.result ?? null,
           error: item.error ?? null
         }))
@@ -436,6 +439,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                 entity_type: item.entityType,
                 entity_id: item.entityId,
                 remote_id: item.remoteId,
+                deleted: item.deleted,
                 result: item.result ?? null,
                 error: item.error ?? null
               }))

@@ -13,6 +13,9 @@ export async function collectThreads(
 ) {
   assertValidDate(options.date);
   const allThreads = await source.collectByDate(options.date);
+  const removedThreadIds = !options.dryRun
+    ? repo.removeMissingThreadsForDate(options.date, allThreads.map((thread) => thread.threadId))
+    : [];
   const existingById = options.dryRun
     ? new Map<string, { title: string; createdAt: string; source: string; messagesJson: string }>()
     : new Map(
@@ -50,7 +53,7 @@ export async function collectThreads(
     await writer.write("raw", `${options.date}.json`, threads);
   }
 
-  return threads;
+  return { threads, removedThreadIds };
 }
 
 export async function extractThreads(
@@ -95,7 +98,8 @@ export async function summarizeThreads(
 export async function generateReviewCards(
   repo: RecallRepository,
   writer: ArtifactWriter,
-  options: DailyPipelineOptions
+  options: DailyPipelineOptions,
+  removedThreadIds: string[] = []
 ) {
   assertValidDate(options.date);
   const cards = generateCards(repo.listExtractionsByDate(options.date));
@@ -105,7 +109,12 @@ export async function generateReviewCards(
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
-      [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
+      [
+        ...new Set([
+          ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
+          ...removedThreadIds
+        ])
+      ],
       globallyActiveCardIds
     );
     await writer.write("cards", `${options.date}.json`, cards);
@@ -113,7 +122,12 @@ export async function generateReviewCards(
     const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
     repo.removeObsoleteCardsForDate(
       options.date,
-      [...new Set(repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId))],
+      [
+        ...new Set([
+          ...repo.listExtractionsByDate(options.date).map((extraction) => extraction.threadId),
+          ...removedThreadIds
+        ])
+      ],
       globallyActiveCardIds
     );
   }
@@ -134,10 +148,11 @@ export async function runDailyPipeline(
     });
   }
 
-  const threads = await collectThreads(source, repo, writer, options);
+  const collected = await collectThreads(source, repo, writer, options);
+  const threads = collected.threads;
   const extractions = await extractThreads(repo, writer, options);
   const summary = await summarizeThreads(repo, writer, options);
-  const cards = await generateReviewCards(repo, writer, options);
+  const cards = await generateReviewCards(repo, writer, options, collected.removedThreadIds);
 
   return {
     threads,
