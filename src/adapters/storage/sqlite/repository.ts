@@ -740,6 +740,8 @@ export class SqliteRepository implements RecallRepository {
         mutation_date = excluded.mutation_date,
         deleted = 0,
         retry_count = excluded.retry_count,
+        last_attempt_at = NULL,
+        last_success_at = NULL,
         last_error = NULL,
         updated_at = excluded.updated_at
     `);

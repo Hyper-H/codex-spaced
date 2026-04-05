@@ -79,10 +79,6 @@ export async function collectThreads(
   if (!options.dryRun) {
     repo.invalidateThreads(deferredThreadIds);
     repo.upsertThreads(threads);
-    if (removedThreadIds.length > 0) {
-      const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
-      repo.removeObsoleteCardsForDate(options.date, removedThreadIds, globallyActiveCardIds, removedThreadIds);
-    }
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 
