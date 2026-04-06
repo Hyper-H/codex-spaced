@@ -274,7 +274,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       });
     }
 
-    if (command === "run daily" && pipelineOptions.dryRun) {
+    if (command === "run daily" && pipelineOptions.dryRun && !existsSync(paths.dbPath)) {
       stage = "collect";
       const preview = await previewDailyPipeline(new JsonThreadSource(paths.inputPath), {
         date,
@@ -292,13 +292,12 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         anki_sync: {
           status: "dry_run",
           items: preview.cards.map((card) => ({
-              card_id: card.cardId,
-              note_id: card.ankiNoteId ?? null,
-              card_ids: card.ankiCardIds ?? [],
-              result: null,
-              error: null
-            }))
-          
+            card_id: card.cardId,
+            note_id: card.ankiNoteId ?? null,
+            card_ids: card.ankiCardIds ?? [],
+            result: null,
+            error: null
+          }))
         }
       }, debugEnabled, {
         ...resolvedDebugMeta,
@@ -409,8 +408,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               : item.entityType === "daily_summary"
                 ? serializeSummary(item.payload as DailySummary)
                 : serializeCard(item.payload as Card),
-          result: item.result ?? null,
-          error: item.error ?? null
+          result: "result" in item ? item.result ?? null : null,
+          error: "error" in item ? item.error ?? null : null
         }))
       }, debugEnabled, {
         ...resolvedDebugMeta,
@@ -431,8 +430,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                 card_id: item.cardId,
                 note_id: item.noteId,
                 card_ids: item.cardIds,
-                result: item.result ?? null,
-                error: item.error ?? null
+                result: "result" in item ? item.result ?? null : null,
+                error: "error" in item ? item.error ?? null : null
               }))
             }
           : null

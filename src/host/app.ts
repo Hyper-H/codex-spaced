@@ -195,7 +195,18 @@ export class RecallApp {
         })
       : await runDailyPipeline(this.source, this.repo, this.writer, options);
 
-    const ankiSync = pipeline.partialRefresh ? null : await this.ankiSync(options.date, options.dryRun);
+    const ankiSync = options.dryRun
+      ? {
+          status: "dry_run" as const,
+          items: pipeline.cards.map((card) => ({
+            cardId: card.cardId,
+            noteId: card.ankiNoteId ?? null,
+            cardIds: card.ankiCardIds ?? []
+          }))
+        }
+      : pipeline.partialRefresh
+        ? null
+        : await this.ankiSync(options.date, false);
 
     return {
       threadsCollected: pipeline.threads.length,
@@ -245,7 +256,34 @@ export class RecallApp {
 
   async notionSync(date: string, dryRun: boolean): Promise<NotionSyncReport> {
     assertValidDate(date);
-    const items = this.repo.listSyncCandidates(date);
+    const summary = this.repo.getDailySummary(date);
+    const cards = this.repo.listCardsTouchedOnDate(date);
+    const deletedItems = this.repo.listSyncCandidates(date).filter((item) => {
+      if (!item.deleted) {
+        return false;
+      }
+      const state = this.repo.getSyncState(item.entityType, item.entityId);
+      return state?.mutationDate === date;
+    });
+    const items: NotionSyncReport["items"] = [
+      ...deletedItems,
+      ...(summary
+        ? [{
+            entityType: "daily_summary" as const,
+            entityId: summary.date,
+            remoteId: this.repo.getSyncState("daily_summary", summary.date)?.remoteId ?? null,
+            payload: summary,
+            deleted: false
+          }]
+        : []),
+      ...cards.map((card) => ({
+        entityType: "card" as const,
+        entityId: card.cardId,
+        remoteId: this.repo.getSyncState("card", card.cardId)?.remoteId ?? null,
+        payload: card,
+        deleted: false
+      }))
+    ];
 
     if (dryRun) {
       return { status: "dry_run", items };
@@ -263,9 +301,9 @@ export class RecallApp {
     let failed = false;
 
     const writableItems = items.filter((item) => !item.deleted);
-    const deletedItems = items.filter((item) => item.deleted);
+    const tombstones = items.filter((item) => item.deleted);
 
-    for (const candidate of deletedItems) {
+    for (const candidate of tombstones) {
       try {
         if (!candidate.remoteId) {
           this.repo.clearSyncState(candidate.entityType, candidate.entityId);

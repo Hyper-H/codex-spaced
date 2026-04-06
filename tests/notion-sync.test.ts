@@ -113,7 +113,7 @@ test("sync marks failures with retry metadata", async () => {
   }
 });
 
-test("reviewed cards remain sync candidates on the review date", async () => {
+test("reviewed cards do not publish to Notion on the review date", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-review-"));
   const dbPath = join(workspace, "cache", "test.db");
   const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
@@ -135,19 +135,15 @@ test("reviewed cards remain sync candidates on the review date", async () => {
     assert.ok(cardId);
     app.gradeReview("2026-04-04", cardId, "good");
 
-    const candidates = repo.listSyncCandidates("2026-04-04");
-    assert.ok(candidates.some((candidate) => candidate.entityType === "card" && candidate.entityId === cardId));
-
     const report = await app.sync("2026-04-04", false);
-    assert.ok(report.items.some((item) => item.entityType === "card" && item.entityId === cardId));
-    assert.equal(repo.getSyncState("card", cardId)?.status, "success");
+    assert.ok(!report.items.some((item) => item.entityType === "card" && item.entityId === cardId));
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });
 
-test("pending sync rows remain candidates after the mutation date", async () => {
+test("review-only card mutations do not publish on later dates either", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-sync-later-"));
   const dbPath = join(workspace, "cache", "test.db");
   const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
@@ -169,8 +165,8 @@ test("pending sync rows remain candidates after the mutation date", async () => 
     assert.ok(cardId);
     app.gradeReview("2026-04-04", cardId, "good");
 
-    const laterCandidates = repo.listSyncCandidates("2026-04-05");
-    assert.ok(laterCandidates.some((candidate) => candidate.entityType === "card" && candidate.entityId === cardId));
+    const report = await app.sync("2026-04-05", false);
+    assert.ok(!report.items.some((item) => item.entityType === "card" && item.entityId === cardId));
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

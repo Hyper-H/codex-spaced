@@ -22,6 +22,10 @@ class SuccessfulAnkiAdapter implements AnkiSyncAdapter {
     return "Codex Recall";
   }
 
+  getTodayDate(): string {
+    return "2026-04-06";
+  }
+
   async syncCard(card: Card) {
     return {
       remoteId: `note-${card.cardId}`,
