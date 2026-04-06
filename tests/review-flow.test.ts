@@ -141,3 +141,61 @@ test("todayDashboard combines summary, new cards, and reminder data", async () =
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("todayDashboard includes cards updated on the requested date even if they were first learned earlier", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-today-updated-card-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null, new FakeAnkiAdapter());
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_original",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Old answer.",
+        keyPoints: ["Local state"],
+        tags: ["sqlite"],
+        sourceThreadId: "thread_old",
+        sourceThreadIds: ["thread_old"],
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ], true, "2026-04-03");
+    repo.markAnkiSyncSuccess("card_original", "note-old", ["anki-old"]);
+
+    repo.saveCards([
+      {
+        cardId: "card_updated",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "New answer.",
+        keyPoints: ["Local state", "Portable file"],
+        tags: ["sqlite", "storage"],
+        sourceThreadId: "thread_new",
+        sourceThreadIds: ["thread_new"],
+        firstLearnedAt: "2026-04-07",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-08",
+        difficulty: "good",
+        status: "active"
+      }
+    ], true, "2026-04-07");
+
+    const dashboard = await app.todayDashboard("2026-04-07");
+    assert.equal(dashboard.newCards.length, 1);
+    assert.equal(dashboard.newCards[0]?.answer, "New answer.");
+    assert.equal(dashboard.newCards[0]?.firstLearnedAt, "2026-04-03");
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

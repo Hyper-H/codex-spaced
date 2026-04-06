@@ -34,8 +34,15 @@ export interface AnkiSyncReport {
   }>;
 }
 
-function buildAnkiBrowseUrl(deckName: string): string {
-  return `anki://x-callback-url/browse?query=${encodeURIComponent(`deck:"${deckName}" is:due`)}`;
+function buildAnkiBrowseUrl(deckName: string, date: string): string {
+  const today = new Date().toISOString().slice(0, 10);
+  const todayOrdinal = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86_400_000);
+  const requestedOrdinal = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+  const offset = requestedOrdinal - todayOrdinal;
+  const query = offset <= 0
+    ? `deck:"${deckName}" is:due`
+    : `deck:"${deckName}" prop:due<=${offset}`;
+  return `anki://x-callback-url/browse?query=${encodeURIComponent(query)}`;
 }
 
 function emptyReminder(date: string, deckName: string, error: string | null = null): ReviewReminder & { error?: string | null } {
@@ -44,7 +51,7 @@ function emptyReminder(date: string, deckName: string, error: string | null = nu
     dueCount: 0,
     topics: [],
     dueCards: [],
-    openInAnkiUrl: buildAnkiBrowseUrl(deckName),
+    openInAnkiUrl: buildAnkiBrowseUrl(deckName, date),
     generatedAt: nowIso(),
     ...(error ? { error } : {})
   };
@@ -95,7 +102,7 @@ export class RecallApp {
       dueCount: dueCards.length,
       topics: topicsFromDueCards(dueCards),
       dueCards,
-      openInAnkiUrl: buildAnkiBrowseUrl(this.ankiSyncAdapter.getDeckName()),
+      openInAnkiUrl: buildAnkiBrowseUrl(this.ankiSyncAdapter.getDeckName(), date),
       generatedAt: nowIso()
     };
   }

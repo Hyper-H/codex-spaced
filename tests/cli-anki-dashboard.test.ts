@@ -192,6 +192,32 @@ test("review remind handoff url respects the configured deck name", async () => 
   }
 });
 
+test("review remind handoff url reflects the requested future date", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-future-remind-"));
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
+    const requestedDate = "2026-04-09";
+    const today = new Date().toISOString().slice(0, 10);
+    const offset = Math.floor((Date.parse(`${requestedDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    const result = await executeCli(
+      ["review", "remind", "--date", requestedDate, "--db", dbPath],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    ) as { open_in_anki_url: string };
+
+    if (offset > 0) {
+      assert.match(result.open_in_anki_url, new RegExp(`prop%3Adue%3C%3D${offset}`));
+    } else {
+      assert.match(result.open_in_anki_url, /is%3Adue/);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today degrades gracefully when Anki is unavailable", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-dashboard-degraded-"));
   const dbPath = join(workspace, "test.db");

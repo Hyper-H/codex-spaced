@@ -58,6 +58,16 @@ function dateOrdinal(date: string): number {
   return Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 }
 
+function buildDueQuery(deckName: string, date: string): string {
+  const todayOrdinal = dateOrdinal(new Date().toISOString().slice(0, 10));
+  const requestedOrdinal = dateOrdinal(date);
+  const offset = requestedOrdinal - todayOrdinal;
+  if (offset <= 0) {
+    return `deck:"${deckName}" is:due`;
+  }
+  return `deck:"${deckName}" prop:due<=${offset}`;
+}
+
 export class AnkiAdapter implements AnkiSyncAdapter {
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
@@ -152,7 +162,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     await this.validateDeckAndModel();
 
     const cardIds = await this.request<number[]>("findCards", {
-      query: `deck:"${this.deckName}"`
+      query: buildDueQuery(this.deckName, date)
     });
     if (cardIds.length === 0) {
       return [];
@@ -168,7 +178,6 @@ export class AnkiAdapter implements AnkiSyncAdapter {
       : [];
     const noteById = new Map(noteInfos.map((info) => [info.noteId, info]));
 
-    const requestedDueOrdinal = dateOrdinal(date);
     const filteredCards = cardInfos.flatMap((info) => {
       const cardId = typeof info.cardId === "number" ? info.cardId : null;
       const noteId = typeof info.note === "number" ? info.note : null;
@@ -176,9 +185,6 @@ export class AnkiAdapter implements AnkiSyncAdapter {
         return [];
       }
       const due = typeof info.due === "number" ? info.due : Number.MAX_SAFE_INTEGER;
-      if (due > requestedDueOrdinal) {
-        return [];
-      }
       const note = noteById.get(noteId);
       const question = note?.fields?.Question?.value?.trim() ?? "";
       const answer = note?.fields?.Answer?.value?.trim() ?? "";
@@ -191,7 +197,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
         answer,
         tags: note?.tags ?? []
       }];
-    });
+    }).sort((left, right) => left.due - right.due || left.question.localeCompare(right.question));
     return typeof limit === "number" ? filteredCards.slice(0, limit) : filteredCards;
   }
 
