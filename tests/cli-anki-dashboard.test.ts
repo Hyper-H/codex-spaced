@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
+import { executeCli } from "../src/host/cli.js";
+
+function okResult(result: unknown): Response {
+  return new Response(JSON.stringify({ result, error: null }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+function buildAnkiFetchStub() {
+  return async (_url: string | URL | Request, init?: RequestInit) => {
+    const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
+    switch (payload.action) {
+      case "deckNames":
+        return okResult(["Codex Recall"]);
+      case "modelNames":
+        return okResult(["Codex Recall Basic"]);
+      case "modelFieldNames":
+        return okResult(["Question", "Answer", "Key Points", "Source Thread IDs", "First Learned At", "Canonical Key"]);
+      case "findCards":
+        return okResult([11]);
+      case "cardsInfo":
+        return okResult([{ cardId: 11, note: 501, deckName: "Codex Recall", due: 2 }]);
+      case "notesInfo":
+        return okResult([
+          {
+            noteId: 501,
+            cards: [11],
+            fields: {
+              Question: { value: "Why use SQLite?" },
+              Answer: { value: "It keeps the MVP local-first." }
+            },
+            tags: ["sqlite", "storage"]
+          }
+        ]);
+      case "addNote":
+        return okResult(501);
+      default:
+        throw new Error(`Unexpected Anki action: ${payload.action}`);
+    }
+  };
+}
+
+test("review remind CLI uses Anki due data", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-remind-"));
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
+    const result = await executeCli(
+      ["review", "remind", "--date", "2026-04-07", "--db", dbPath],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    ) as { due_count: number; topics: string[] };
+
+    assert.equal(result.due_count, 1);
+    assert.deepEqual(result.topics, ["sqlite", "storage"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard today CLI writes a snapshot html file", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-dashboard-cli-"));
+  const dbPath = join(workspace, "test.db");
+  const outputDir = join(workspace, "out");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveDailySummary({
+      date: "2026-04-07",
+      title: "Daily Learning Log - 2026-04-07",
+      summary: "Today focused on storage and auth edges.",
+      topics: ["sqlite", "oauth"],
+      keyLearnings: ["SQLite keeps the MVP local-first."],
+      problemsSolved: ["Review data shape"],
+      weakPoints: ["OAuth callback details"],
+      reviewSuggestions: ["Review OAuth state validation"],
+      threadsCount: 2,
+      generatedAt: "2026-04-07T00:00:00.000Z"
+    });
+    repo.saveCards([
+      {
+        cardId: "card_local",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "It keeps the MVP local-first.",
+        keyPoints: ["Local state"],
+        tags: ["sqlite"],
+        sourceThreadId: "thread_local",
+        sourceThreadIds: ["thread_local"],
+        firstLearnedAt: "2026-04-07",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-08",
+        difficulty: "good",
+        status: "active"
+      }
+    ], false, "2026-04-07");
+
+    globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-07", "--db", dbPath, "--output-dir", outputDir, "--limit", "1"],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    ) as { snapshot_path: string; reminder: { due_count: number } };
+
+    assert.equal(result.reminder.due_count, 1);
+    assert.ok(existsSync(result.snapshot_path));
+    const html = await readFile(result.snapshot_path, "utf8");
+    assert.match(html, /Codex Recall Today/);
+    assert.match(html, /Open in Anki/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
