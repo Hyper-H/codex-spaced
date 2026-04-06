@@ -75,6 +75,26 @@ export interface SyncResult {
   remoteId: string;
 }
 
+export interface AnkiSyncResult extends SyncResult {
+  cardIds: string[];
+}
+
+export interface DueReviewCardSnapshot {
+  noteId: string;
+  cardId: string;
+  deckName: string;
+  due: number;
+  question: string;
+  answer: string;
+  tags: string[];
+}
+
+export interface AnkiSyncAdapter {
+  validateDeckAndModel(): Promise<void>;
+  syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult>;
+  listDueCards(limit?: number): Promise<DueReviewCardSnapshot[]>;
+}
+
 export interface NotionSyncAdapter {
   validateSchemas(): Promise<void>;
   syncDailySummary(summary: DailySummary, remoteId: string | null): Promise<SyncResult>;
