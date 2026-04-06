@@ -37,6 +37,9 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
           <p>${escapeHtml(card.answer)}</p>
         </article>
       `).join("")}</div>`;
+  const reminderState = data.reminder.error
+    ? `<p class="empty">Reminder data is temporarily unavailable: ${escapeHtml(data.reminder.error)}</p>`
+    : `<p class="muted">Topics: ${escapeHtml(data.reminder.topics.join(" · ") || "No due topics")}</p>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -167,7 +170,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
         </div>
         <div class="panel">
           <h2>Due Reviews</h2>
-          <p class="muted">Topics: ${escapeHtml(data.reminder.topics.join(" · ") || "No due topics")}</p>
+          ${reminderState}
           ${dueCardsMarkup}
         </div>
       </section>

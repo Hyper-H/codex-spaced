@@ -54,6 +54,10 @@ function buildFieldPayload(card: Card) {
   };
 }
 
+function dateOrdinal(date: string): number {
+  return Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+}
+
 export class AnkiAdapter implements AnkiSyncAdapter {
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
@@ -140,11 +144,11 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     };
   }
 
-  async listDueCards(limit?: number): Promise<DueReviewCardSnapshot[]> {
+  async listDueCards(date: string, limit?: number): Promise<DueReviewCardSnapshot[]> {
     await this.validateDeckAndModel();
 
     const cardIds = await this.request<number[]>("findCards", {
-      query: `deck:"${this.deckName}" is:due`
+      query: `deck:"${this.deckName}"`
     });
     const scopedIds = typeof limit === "number" ? cardIds.slice(0, limit) : cardIds;
     if (scopedIds.length === 0) {
@@ -161,10 +165,15 @@ export class AnkiAdapter implements AnkiSyncAdapter {
       : [];
     const noteById = new Map(noteInfos.map((info) => [info.noteId, info]));
 
+    const requestedDueOrdinal = dateOrdinal(date);
     return cardInfos.flatMap((info) => {
       const cardId = typeof info.cardId === "number" ? info.cardId : null;
       const noteId = typeof info.note === "number" ? info.note : null;
       if (!cardId || !noteId || !requestedCardIds.has(cardId)) {
+        return [];
+      }
+      const due = typeof info.due === "number" ? info.due : Number.MAX_SAFE_INTEGER;
+      if (due > requestedDueOrdinal) {
         return [];
       }
       const note = noteById.get(noteId);
@@ -174,7 +183,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
         noteId: String(noteId),
         cardId: String(cardId),
         deckName: info.deckName ?? this.deckName,
-        due: typeof info.due === "number" ? info.due : 0,
+        due,
         question,
         answer,
         tags: note?.tags ?? []
@@ -244,13 +253,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
 }
 
 export function getAnkiConfigFromEnv(env: NodeJS.ProcessEnv): AnkiConfig | null {
-  const explicitlyEnabled =
-    env.ANKI_CONNECT_ENABLED === "1" ||
-    Boolean(env.ANKI_CONNECT_BASE_URL) ||
-    Boolean(env.ANKI_DECK_NAME) ||
-    Boolean(env.ANKI_MODEL_NAME);
-
-  if (!explicitlyEnabled) {
+  if (env.ANKI_CONNECT_DISABLED === "1") {
     return null;
   }
 

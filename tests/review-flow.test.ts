@@ -45,7 +45,7 @@ class FakeAnkiAdapter implements AnkiSyncAdapter {
     };
   }
 
-  async listDueCards(limit?: number) {
+  async listDueCards(_date: string, limit?: number) {
     return typeof limit === "number" ? this.dueCards.slice(0, limit) : this.dueCards;
   }
 }

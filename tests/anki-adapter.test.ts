@@ -162,6 +162,8 @@ test("AnkiAdapter updates existing notes by id", async () => {
 });
 
 test("AnkiAdapter lists due cards from the default deck", async () => {
+  const requestedDate = "2026-04-07";
+  const requestedOrdinal = Math.floor(Date.parse(`${requestedDate}T00:00:00Z`) / 86_400_000);
   const adapter = new AnkiAdapter({
     fetchImpl: async (_url, init) => {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
@@ -175,13 +177,13 @@ test("AnkiAdapter lists due cards from the default deck", async () => {
         return okResult(ANKI_DEFAULTS.requiredFields);
       }
       if (payload.action === "findCards") {
-        assert.equal(payload.params?.query, `deck:"${ANKI_DEFAULTS.deckName}" is:due`);
+        assert.equal(payload.params?.query, `deck:"${ANKI_DEFAULTS.deckName}"`);
         return okResult([11, 12]);
       }
       if (payload.action === "cardsInfo") {
         return okResult([
-          { cardId: 11, note: 501, deckName: ANKI_DEFAULTS.deckName, due: 3 },
-          { cardId: 12, note: 502, deckName: ANKI_DEFAULTS.deckName, due: 5 }
+          { cardId: 11, note: 501, deckName: ANKI_DEFAULTS.deckName, due: requestedOrdinal - 1 },
+          { cardId: 12, note: 502, deckName: ANKI_DEFAULTS.deckName, due: requestedOrdinal + 2 }
         ]);
       }
       if (payload.action === "notesInfo") {
@@ -210,13 +212,13 @@ test("AnkiAdapter lists due cards from the default deck", async () => {
     }
   });
 
-  const dueCards = await adapter.listDueCards(1);
+  const dueCards = await adapter.listDueCards(requestedDate, 1);
   assert.deepEqual(dueCards, [
     {
       noteId: "501",
       cardId: "11",
       deckName: ANKI_DEFAULTS.deckName,
-      due: 3,
+      due: requestedOrdinal - 1,
       question: "Q1",
       answer: "A1",
       tags: ["tag-1"]

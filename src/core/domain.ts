@@ -110,6 +110,7 @@ export interface ReviewReminder {
   dueCards: ReviewReminderCard[];
   openInAnkiUrl: string;
   generatedAt: string;
+  error?: string | null;
 }
 
 export interface TodayDashboardData {

@@ -38,6 +38,18 @@ function buildAnkiBrowseUrl(): string {
   return `anki://x-callback-url/browse?query=${encodeURIComponent('deck:"Codex Recall" is:due')}`;
 }
 
+function emptyReminder(date: string, error: string | null = null): ReviewReminder & { error?: string | null } {
+  return {
+    date,
+    dueCount: 0,
+    topics: [],
+    dueCards: [],
+    openInAnkiUrl: buildAnkiBrowseUrl(),
+    generatedAt: nowIso(),
+    ...(error ? { error } : {})
+  };
+}
+
 function topicsFromDueCards(cards: ReviewReminderCard[]): string[] {
   return [...new Set(cards.flatMap((card) => card.tags))].sort();
 }
@@ -77,7 +89,7 @@ export class RecallApp {
       throw new Error("Anki adapter is not configured.");
     }
 
-    const dueCards = await this.ankiSyncAdapter.listDueCards(limit);
+    const dueCards = await this.ankiSyncAdapter.listDueCards(date, limit);
     return {
       date,
       dueCount: dueCards.length,
@@ -90,11 +102,17 @@ export class RecallApp {
 
   async todayDashboard(date: string, limit?: number): Promise<TodayDashboardData> {
     assertValidDate(date);
+    let reminder: TodayDashboardData["reminder"];
+    try {
+      reminder = await this.reviewRemind(date, limit);
+    } catch (error) {
+      reminder = emptyReminder(date, error instanceof Error ? error.message : String(error));
+    }
     return {
       date,
       summary: this.repo.getDailySummary(date),
-      newCards: this.repo.listCardsByDate(date),
-      reminder: await this.reviewRemind(date, limit),
+      newCards: this.repo.listCardsByDate(date).filter((card) => (card.ankiMutationDate ?? card.firstLearnedAt) === date),
+      reminder,
       generatedAt: nowIso()
     };
   }

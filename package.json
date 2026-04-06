@@ -12,6 +12,7 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test tests/**/*.test.ts",
     "cli": "tsx src/host/cli.ts",
+    "dashboard:today": "tsx src/host/cli.ts dashboard today",
     "automation:daily": "tsx src/host/automation/evening-daily.ts",
     "automation:review": "tsx src/host/automation/morning-review.ts"
   },

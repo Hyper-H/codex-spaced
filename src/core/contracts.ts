@@ -97,7 +97,7 @@ export interface DueReviewCardSnapshot {
 export interface AnkiSyncAdapter {
   validateDeckAndModel(): Promise<void>;
   syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult>;
-  listDueCards(limit?: number): Promise<DueReviewCardSnapshot[]>;
+  listDueCards(date: string, limit?: number): Promise<DueReviewCardSnapshot[]>;
 }
 
 export interface NotionSyncAdapter {

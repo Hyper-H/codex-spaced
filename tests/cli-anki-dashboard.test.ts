@@ -16,6 +16,7 @@ function okResult(result: unknown): Response {
 }
 
 function buildAnkiFetchStub() {
+  const requestedOrdinal = Math.floor(Date.parse("2026-04-07T00:00:00Z") / 86_400_000);
   return async (_url: string | URL | Request, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
     switch (payload.action) {
@@ -28,7 +29,7 @@ function buildAnkiFetchStub() {
       case "findCards":
         return okResult([11]);
       case "cardsInfo":
-        return okResult([{ cardId: 11, note: 501, deckName: "Codex Recall", due: 2 }]);
+        return okResult([{ cardId: 11, note: 501, deckName: "Codex Recall", due: requestedOrdinal - 1 }]);
       case "notesInfo":
         return okResult([
           {
@@ -65,6 +66,50 @@ test("review remind CLI uses Anki due data", async () => {
     assert.deepEqual(result.topics, ["sqlite", "storage"]);
   } finally {
     globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("anki sync CLI persists note ids on local cards", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-anki-sync-"));
+  const dbPath = join(workspace, "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_sync",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "It keeps the MVP local-first.",
+        keyPoints: ["Local state"],
+        tags: ["sqlite"],
+        sourceThreadId: "thread_sync",
+        sourceThreadIds: ["thread_sync"],
+        firstLearnedAt: "2026-04-07",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-08",
+        difficulty: "good",
+        status: "active"
+      }
+    ], true, "2026-04-07");
+
+    globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
+    const result = await executeCli(
+      ["anki", "sync", "--date", "2026-04-07", "--db", dbPath],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    ) as { status: string; items: Array<{ card_id: string; note_id: string | null }> };
+
+    assert.equal(result.status, "success");
+    const syncedCardId = result.items[0]?.card_id;
+    assert.ok(syncedCardId);
+    assert.equal(repo.getCardById(syncedCardId)?.ankiNoteId, "501");
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });

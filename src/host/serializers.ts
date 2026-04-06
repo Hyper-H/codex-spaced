@@ -91,9 +91,10 @@ export function serializeReviewReminder(reminder: ReviewReminder) {
       question: card.question,
       answer: card.answer,
       tags: card.tags
-    })),
+      })),
     open_in_anki_url: reminder.openInAnkiUrl,
-    generated_at: reminder.generatedAt
+    generated_at: reminder.generatedAt,
+    error: reminder.error ?? null
   };
 }
 

@@ -347,19 +347,20 @@ test("run daily dry-run previews the current invocation on both fresh and warm d
   const fixturePath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
 
   try {
+    const env = { ...process.env, ANKI_CONNECT_DISABLED: "1" };
     const freshPreview = await executeCli(
       ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath, "--dry-run", "--debug"],
-      process.env
+      env
     ) as { result: { extractions_generated: number; cards_generated: number; summary: unknown } };
 
     await executeCli(
       ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath],
-      process.env
+      env
     );
 
     const warmPreview = await executeCli(
       ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--output-dir", outputDir, "--input", fixturePath, "--dry-run", "--debug"],
-      process.env
+      env
     ) as { result: { extractions_generated: number; cards_generated: number; summary: unknown } };
 
     assert.equal(freshPreview.result.extractions_generated, 3);
