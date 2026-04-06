@@ -257,7 +257,7 @@ export class RecallApp {
   async notionSync(date: string, dryRun: boolean): Promise<NotionSyncReport> {
     assertValidDate(date);
     const summary = this.repo.getDailySummary(date);
-    const cards = this.repo.listCardsTouchedOnDate(date);
+    const cards = summary ? this.repo.listCardsTouchedOnDate(date) : [];
     const deletedItems = this.repo.listSyncCandidates(date).filter((item) => {
       if (!item.deleted) {
         return false;

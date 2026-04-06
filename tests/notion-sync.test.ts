@@ -567,7 +567,7 @@ test("schema validation failures mark pending sync rows as failed", async () => 
   }
 });
 
-test("schema validation failures do not requeue already archived deletions", async () => {
+test("archived deletions can succeed even when the day has no publishable payload", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-schema-delete-"));
   const dbPath = join(workspace, "cache", "test.db");
   const db = openDatabase(dbPath);
@@ -610,10 +610,10 @@ test("schema validation failures do not requeue already archived deletions", asy
     ]);
 
     const report = await app.sync("2026-04-03", false);
-    assert.equal(report.status, "failed");
+    assert.equal(report.status, "success");
     assert.equal(adapter.archived.includes("page-summary"), true);
     assert.equal(repo.getSyncState("daily_summary", "2026-04-03"), null);
-    assert.equal(repo.getSyncState("card", "card_pending")?.status, "failed");
+    assert.equal(repo.getSyncState("card", "card_pending")?.status, "pending");
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
@@ -831,6 +831,67 @@ test("full reruns requeue cards first written during partial refreshes", async (
     });
     assert.equal(full.partialRefresh, false);
     assert.ok(repo.listSyncCandidates("2026-04-03").filter((item) => item.entityType === "card").length > 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("notion sync does not publish partial-refresh cards before a day summary exists", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-partial-notion-publish-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(workspace, "fixture.json");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+  const adapter = new SuccessfulSyncAdapter();
+
+  try {
+    await writeFile(
+      fixturePath,
+      JSON.stringify([
+        {
+          id: "t1",
+          title: "Thread 1",
+          createdAt: "2026-04-03T10:00:00+08:00",
+          messages: [
+            { role: "user", content: "one" },
+            {
+              role: "assistant",
+              content: "Resolution: One.\nLearned:\n- One.\nReview:\nQ: One?\nA: One."
+            }
+          ]
+        },
+        {
+          id: "t2",
+          title: "Thread 2",
+          createdAt: "2026-04-03T11:00:00+08:00",
+          messages: [
+            { role: "user", content: "two" },
+            {
+              role: "assistant",
+              content: "Resolution: Two.\nLearned:\n- Two.\nReview:\nQ: Two?\nA: Two."
+            }
+          ]
+        }
+      ])
+    );
+
+    const source = new JsonThreadSource(fixturePath);
+    const app = new RecallApp(source, repo, writer, adapter);
+
+    const partial = await runDailyPipeline(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+    assert.equal(partial.partialRefresh, true);
+    assert.equal(repo.getDailySummary("2026-04-03"), null);
+
+    const report = await app.sync("2026-04-03", false);
+    assert.equal(report.items.length, 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
