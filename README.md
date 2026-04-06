@@ -1,14 +1,41 @@
 # codex-spaced
 
-Turn Codex conversations into structured learning assets, sync high-value cards to Anki, and surface daily learning + review through a lightweight dashboard.
+[English](./README.md) | [简体中文](./README.zh-CN.md)
 
-将 Codex 对话转化为结构化学习资产，同步高价值知识卡到 Anki，并通过轻量化 Dashboard 展示每日学习与复习视图。
+![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-local--first-003B57?logo=sqlite&logoColor=white)
+![Review Model](https://img.shields.io/badge/Review-Anki--first-7A3E9D)
+![Status](https://img.shields.io/badge/Status-MVP%20in%20progress-EA580C)
+
+Turn Codex conversations into structured learning assets, sync high-value cards to Anki, and surface daily learning and review through a lightweight dashboard.
+
+`codex-spaced` is a local-first learning pipeline for developers who use Codex to solve real problems and want those sessions to become durable knowledge instead of disposable chat history.
+
+<a id="quick-links"></a>
+
+## Quick Links
+
+- [Overview](#overview)
+- [Why This Exists](#why-this-exists)
+- [Workflow](#workflow)
+- [Core Features](#core-features)
+- [Who It Is For](#who-it-is-for)
+- [Current Product Model](#current-product-model)
+- [Tech Stack](#tech-stack)
+- [Quick Start](#quick-start)
+- [Command Reference](#command-reference)
+- [Automation](#automation)
+- [Project Structure](#project-structure)
+- [Design Principles](#design-principles)
+- [Status](#status)
+- [Documentation](#documentation)
+
+<a id="overview"></a>
 
 ## Overview
 
-`codex-spaced` is a local-first learning pipeline for people who use Codex to solve real problems and want those problem-solving sessions to become long-term knowledge.
-
-Instead of treating AI conversations as disposable chat history, this project turns them into:
+Instead of treating AI conversations as throwaway transcripts, this project turns them into:
 
 - structured learning extraction
 - deduped knowledge cards
@@ -19,11 +46,13 @@ Instead of treating AI conversations as disposable chat history, this project tu
   - what should I review next?
 - optional daily publishing to Notion
 
-The core product direction is:
+This repository is opinionated in a few important ways:
 
 - `Anki` is the primary review engine
-- `Notion` is an optional publishing/output layer
-- the project itself is responsible for extraction, card generation, syncing, and the daily dashboard
+- `Notion` is an optional publishing and output layer
+- the project owns extraction, card generation, syncing, and the daily dashboard
+
+<a id="why-this-exists"></a>
 
 ## Why This Exists
 
@@ -36,9 +65,11 @@ When you use Codex heavily, you often:
 
 `codex-spaced` exists to close that gap.
 
-It captures learning from actual work, not from artificial flashcard sessions, and turns your Codex threads into reusable, reviewable knowledge.
+It captures learning from actual work, not from artificial flashcard sessions, and turns Codex threads into reusable, reviewable knowledge.
 
-## What It Does
+<a id="workflow"></a>
+
+## Workflow
 
 ```mermaid
 flowchart LR
@@ -54,6 +85,8 @@ flowchart LR
     D --> I
 ```
 
+<a id="core-features"></a>
+
 ## Core Features
 
 - Local-first pipeline built on `TypeScript + Node.js + SQLite`
@@ -66,15 +99,28 @@ flowchart LR
 - Optional Notion publishing for daily summaries and touched cards
 - Testable without a live Anki session by using fixtures and mock transport
 
+<a id="who-it-is-for"></a>
+
+## Who It Is For
+
+This project is especially useful for:
+
+- developers who use Codex every day
+- people who want AI-assisted work to become long-term knowledge
+- Anki users who already trust spaced repetition
+- builders who want a local-first learning workflow with optional Notion publishing
+
+<a id="current-product-model"></a>
+
 ## Current Product Model
 
-### Primary system
+### Primary System
 
 - Codex is the source of learning conversations
 - SQLite is the local operational source of truth
 - Anki is the primary review engine
 
-### Secondary system
+### Secondary System
 
 - Notion is optional
 - It is used as a daily learning output, not as the main review path
@@ -85,9 +131,11 @@ flowchart LR
 - The main page is `Today`
 - It shows:
   - summary of the day
-  - touched/new cards
+  - touched and new cards
   - due review summary
   - a handoff link back to Anki
+
+<a id="tech-stack"></a>
 
 ## Tech Stack
 
@@ -97,7 +145,15 @@ flowchart LR
 - `AnkiConnect`
 - optional `Notion API`
 
+<a id="quick-start"></a>
+
 ## Quick Start
+
+### Requirements
+
+- `Node.js >= 24`
+- `Anki + AnkiConnect` for the full sync workflow
+- a Codex thread export in JSON format
 
 ### 1. Install dependencies
 
@@ -107,7 +163,7 @@ npm install
 
 ### 2. Install and open Anki
 
-To use the full main workflow, you need:
+To use the full primary workflow, you need:
 
 - `Anki` installed
 - `AnkiConnect` installed and enabled
@@ -121,7 +177,7 @@ Default runtime assumptions:
 
 ### 3. Prepare a Codex thread export
 
-The project can read a fixture-style JSON export, for example:
+The project can read a fixture-style JSON export such as:
 
 ```text
 data/fixtures/codex-export-2026-04-03.json
@@ -130,7 +186,7 @@ data/fixtures/codex-export-2026-04-03.json
 ### 4. Run the main daily pipeline
 
 ```powershell
-npm run cli -- run daily --date 2026-04-03 --input D:\Projects\codex-spaced\data\fixtures\codex-export-2026-04-03.json
+npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
 ```
 
 This command:
@@ -140,13 +196,13 @@ This command:
 3. generates cards
 4. syncs cards to Anki
 
-## Local-Only Preview Mode
+### 5. Local-only preview mode
 
 If you want to test the pipeline without a running Anki instance:
 
 ```powershell
 $env:ANKI_CONNECT_DISABLED = "1"
-npm run cli -- run daily --date 2026-04-03 --input D:\Projects\codex-spaced\data\fixtures\codex-export-2026-04-03.json --dry-run --debug
+npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json --dry-run --debug
 ```
 
 This is useful for:
@@ -155,6 +211,8 @@ This is useful for:
 - previewing cards
 - validating summary output
 - testing dashboard generation locally
+
+<a id="command-reference"></a>
 
 ## Command Reference
 
@@ -182,21 +240,21 @@ npm run cli -- run daily --date YYYY-MM-DD --input <path>
 - `--output-dir <path>`
 - `--input <path>`
 
-## Examples
+### Examples
 
-### Generate a review reminder
+Generate a review reminder:
 
 ```powershell
 npm run cli -- review remind --date 2026-04-04
 ```
 
-### Generate a local dashboard snapshot
+Generate a local dashboard snapshot:
 
 ```powershell
-npm run dashboard:today -- --date 2026-04-04 --db D:\Projects\codex-spaced\data\cache\codex-recall.db --output-dir D:\Projects\codex-spaced\data
+npm run dashboard:today -- --date 2026-04-04 --db .\data\cache\codex-recall.db --output-dir .\data
 ```
 
-### Optional Notion publishing
+Optional Notion publishing:
 
 ```powershell
 $env:NOTION_API_KEY = "your_notion_token"
@@ -205,7 +263,7 @@ $env:NOTION_CARDS_DB_ID = "your_cards_db_id"
 npm run cli -- notion sync --date 2026-04-04
 ```
 
-### Custom Anki config
+Custom Anki config:
 
 ```powershell
 $env:ANKI_CONNECT_BASE_URL = "http://127.0.0.1:8765"
@@ -214,19 +272,23 @@ $env:ANKI_MODEL_NAME = "My Note Type"
 npm run cli -- anki sync --date 2026-04-04
 ```
 
+<a id="automation"></a>
+
 ## Automation
 
-### Evening daily run
+Evening daily run:
 
 ```powershell
 npm run automation:daily -- 2026-04-04
 ```
 
-### Morning review reminder
+Morning review reminder:
 
 ```powershell
 npm run automation:review -- 2026-04-05
 ```
+
+<a id="project-structure"></a>
 
 ## Project Structure
 
@@ -241,40 +303,17 @@ docs/           Plans and technical design documents
 data/           Fixtures, cache, and generated local artifacts
 ```
 
-## Architecture
+### Architecture Notes
 
-### Core
+`core` owns extraction logic, card quality rules, dedupe rules, and pipeline orchestration.
 
-Owns:
+`adapters` own thread import, SQLite persistence, Anki sync, and optional Notion publishing.
 
-- extraction logic
-- card quality rules
-- dedupe rules
-- pipeline orchestration
+`host` owns CLI contracts, runtime wiring, automation entrypoints, and dashboard entrypoints.
 
-### Adapters
+`ui` owns presentation for the `Today` dashboard.
 
-Own:
-
-- thread import
-- SQLite persistence
-- Anki sync
-- optional Notion publishing
-
-### Host
-
-Owns:
-
-- CLI contracts
-- runtime wiring
-- automation entrypoints
-- dashboard entrypoints
-
-### UI
-
-Owns:
-
-- presentation for the `Today` dashboard
+<a id="design-principles"></a>
 
 ## Design Principles
 
@@ -284,6 +323,8 @@ Owns:
 - Notion as optional publishing, not the main path
 - Testability without a live desktop dependency
 - Stable command contracts for automation
+
+<a id="status"></a>
 
 ## Status
 
@@ -297,122 +338,11 @@ The current implementation already covers:
 - optional Notion publishing
 - local test coverage for the main pipeline
 
-The project is still being refined through an implementation/review loop, so some contracts may continue to tighten as the MVP is finalized.
+The project is still being refined through an implementation and review loop, so some contracts may continue to tighten as the MVP is finalized.
+
+<a id="documentation"></a>
 
 ## Documentation
 
-- [Anki Dashboard MVP Plan](D:/Projects/codex-spaced/docs/anki-plan-v2.md)
-- [Anki Dashboard MVP Plan](docs/anki-plan-v2.md)
-- [Technical Design v2](docs/technical-design-v2.md)
-
-## Chinese Version
-
-## 项目简介
-
-`codex-spaced` 是一个本地优先的学习沉淀系统，目标是把你在 Codex 里真实发生的工作型对话，转成可复习、可追踪、可沉淀的长期知识资产。
-
-它不是一个普通笔记工具，也不是 Anki 的替代品。
-
-它的定位是：
-
-- 从 Codex 线程里提取真正值得记忆的内容
-- 自动生成高质量知识卡
-- 同步到 Anki 做长期复习
-- 用 `Today` 页面展示“今天学了什么”和“今天该复习什么”
-- 可选地同步到 Notion 作为每日学习输出
-
-## 它能做什么
-
-核心链路如下：
-
-`Codex threads -> collect -> extract -> cards -> anki sync -> review remind -> today dashboard -> optional notion sync`
-
-也就是：
-
-1. 采集某一天的 Codex 线程
-2. 提取学习点
-3. 生成去重后的知识卡
-4. 同步到 Anki
-5. 从 Anki 读取到期复习信息
-6. 在 Dashboard 展示每日学习和复习摘要
-7. 可选地把每日学习页发布到 Notion
-
-## 核心特点
-
-- 本地优先，基于 `TypeScript + Node.js + SQLite`
-- 支持按日期增量处理
-- 能区分“值得沉淀”和“事务性内容”
-- 生成面向复习的高质量卡片
-- `AnkiConnect` 同步和本地映射持久化
-- `Today` Dashboard 提供更好的每日学习视图
-- `Notion` 只是可选输出，不再是主路径
-
-## 如何使用
-
-### 1. 安装依赖
-
-```powershell
-npm install
-```
-
-### 2. 安装并打开 Anki
-
-如果你要跑完整主流程，需要：
-
-- 安装 `Anki`
-- 安装 `AnkiConnect`
-- 打开 Anki
-
-默认会使用：
-
-- AnkiConnect 地址：`http://127.0.0.1:8765`
-- 默认 deck：`Codex Recall`
-- 默认 note type：`Codex Recall Basic`
-
-### 3. 准备 Codex 导出文件
-
-例如：
-
-```text
-data/fixtures/codex-export-2026-04-03.json
-```
-
-### 4. 执行主流程
-
-```powershell
-npm run cli -- run daily --date 2026-04-03 --input D:\Projects\codex-spaced\data\fixtures\codex-export-2026-04-03.json
-```
-
-### 5. 只做本地预览
-
-如果你还没装 Anki，或者只是想先看效果：
-
-```powershell
-$env:ANKI_CONNECT_DISABLED = "1"
-npm run cli -- run daily --date 2026-04-03 --input D:\Projects\codex-spaced\data\fixtures\codex-export-2026-04-03.json --dry-run --debug
-```
-
-## 常用命令
-
-```powershell
-npm run cli -- anki sync --date YYYY-MM-DD
-npm run cli -- review remind --date YYYY-MM-DD
-npm run cli -- dashboard today --date YYYY-MM-DD --output-dir <path>
-npm run cli -- notion sync --date YYYY-MM-DD
-npm run cli -- run daily --date YYYY-MM-DD --input <path>
-```
-
-## 适合谁
-
-这个项目尤其适合：
-
-- 高频使用 Codex 的开发者
-- 想把 AI 对话沉淀成长期知识的人
-- 已经习惯用 Anki 做复习的人
-- 也希望在 Notion 里保留每日学习记录的人
-
-## 当前状态
-
-项目目前已经进入可运行的 MVP 阶段，主链路和主要测试已经具备，但整体仍处在持续打磨中。
-
-如果你希望把 Codex 从“当下解题工具”变成“长期学习系统”，这个项目就是为这个目标设计的。
+- [Anki Dashboard MVP Plan](./docs/anki-plan-v2.md)
+- [Technical Design v2](./docs/technical-design-v2.md)
