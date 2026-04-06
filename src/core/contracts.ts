@@ -55,6 +55,7 @@ export interface RecallRepository {
   getDailySummary(date: string): DailySummary | null;
   removeDailySummary(date: string): void;
   saveCards(cards: Card[], queueSync?: boolean, mutationDate?: string): number;
+  listCardsTouchedOnDate(date: string): Card[];
   listAnkiSyncCards(date: string): Card[];
   markAnkiSyncPending(cardId: string, mutationDate: string): void;
   markAnkiSyncDeferred(cardId: string, mutationDate: string): void;
@@ -98,6 +99,7 @@ export interface AnkiSyncAdapter {
   validateDeckAndModel(): Promise<void>;
   syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult>;
   listDueCards(date: string, limit?: number): Promise<DueReviewCardSnapshot[]>;
+  getDeckName(): string;
 }
 
 export interface NotionSyncAdapter {

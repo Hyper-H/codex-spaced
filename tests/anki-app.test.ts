@@ -18,6 +18,10 @@ class MemoryWriter implements ArtifactWriter {
 class SuccessfulAnkiAdapter implements AnkiSyncAdapter {
   async validateDeckAndModel(): Promise<void> {}
 
+  getDeckName(): string {
+    return "Codex Recall";
+  }
+
   async syncCard(card: Card) {
     return {
       remoteId: `note-${card.cardId}`,

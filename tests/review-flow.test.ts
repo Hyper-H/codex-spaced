@@ -38,6 +38,10 @@ class FakeAnkiAdapter implements AnkiSyncAdapter {
 
   async validateDeckAndModel(): Promise<void> {}
 
+  getDeckName(): string {
+    return "Codex Recall";
+  }
+
   async syncCard() {
     return {
       remoteId: "unused",

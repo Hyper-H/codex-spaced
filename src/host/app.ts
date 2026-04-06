@@ -34,17 +34,17 @@ export interface AnkiSyncReport {
   }>;
 }
 
-function buildAnkiBrowseUrl(): string {
-  return `anki://x-callback-url/browse?query=${encodeURIComponent('deck:"Codex Recall" is:due')}`;
+function buildAnkiBrowseUrl(deckName: string): string {
+  return `anki://x-callback-url/browse?query=${encodeURIComponent(`deck:"${deckName}" is:due`)}`;
 }
 
-function emptyReminder(date: string, error: string | null = null): ReviewReminder & { error?: string | null } {
+function emptyReminder(date: string, deckName: string, error: string | null = null): ReviewReminder & { error?: string | null } {
   return {
     date,
     dueCount: 0,
     topics: [],
     dueCards: [],
-    openInAnkiUrl: buildAnkiBrowseUrl(),
+    openInAnkiUrl: buildAnkiBrowseUrl(deckName),
     generatedAt: nowIso(),
     ...(error ? { error } : {})
   };
@@ -95,7 +95,7 @@ export class RecallApp {
       dueCount: dueCards.length,
       topics: topicsFromDueCards(dueCards),
       dueCards,
-      openInAnkiUrl: buildAnkiBrowseUrl(),
+      openInAnkiUrl: buildAnkiBrowseUrl(this.ankiSyncAdapter.getDeckName()),
       generatedAt: nowIso()
     };
   }
@@ -106,12 +106,16 @@ export class RecallApp {
     try {
       reminder = await this.reviewRemind(date, limit);
     } catch (error) {
-      reminder = emptyReminder(date, error instanceof Error ? error.message : String(error));
+      reminder = emptyReminder(
+        date,
+        this.ankiSyncAdapter?.getDeckName() ?? "Codex Recall",
+        error instanceof Error ? error.message : String(error)
+      );
     }
     return {
       date,
       summary: this.repo.getDailySummary(date),
-      newCards: this.repo.listCardsByDate(date).filter((card) => (card.ankiMutationDate ?? card.firstLearnedAt) === date),
+      newCards: this.repo.listCardsTouchedOnDate(date),
       reminder,
       generatedAt: nowIso()
     };

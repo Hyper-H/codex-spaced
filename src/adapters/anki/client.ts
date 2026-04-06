@@ -98,6 +98,10 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     this.validated = true;
   }
 
+  getDeckName(): string {
+    return this.deckName;
+  }
+
   async syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult> {
     await this.validateDeckAndModel();
 
@@ -150,14 +154,13 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     const cardIds = await this.request<number[]>("findCards", {
       query: `deck:"${this.deckName}"`
     });
-    const scopedIds = typeof limit === "number" ? cardIds.slice(0, limit) : cardIds;
-    if (scopedIds.length === 0) {
+    if (cardIds.length === 0) {
       return [];
     }
 
-    const requestedCardIds = new Set(scopedIds);
+    const requestedCardIds = new Set(cardIds);
     const cardInfos = await this.request<CardInfo[]>("cardsInfo", {
-      cards: scopedIds
+      cards: cardIds
     });
     const noteIds = Array.from(new Set(cardInfos.map((info) => info.note).filter((value): value is number => typeof value === "number")));
     const noteInfos = noteIds.length > 0
@@ -166,7 +169,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     const noteById = new Map(noteInfos.map((info) => [info.noteId, info]));
 
     const requestedDueOrdinal = dateOrdinal(date);
-    return cardInfos.flatMap((info) => {
+    const filteredCards = cardInfos.flatMap((info) => {
       const cardId = typeof info.cardId === "number" ? info.cardId : null;
       const noteId = typeof info.note === "number" ? info.note : null;
       if (!cardId || !noteId || !requestedCardIds.has(cardId)) {
@@ -189,6 +192,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
         tags: note?.tags ?? []
       }];
     });
+    return typeof limit === "number" ? filteredCards.slice(0, limit) : filteredCards;
   }
 
   private async getNoteInfo(noteId: number): Promise<NoteInfo> {

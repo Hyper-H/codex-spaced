@@ -575,6 +575,20 @@ export class SqliteRepository implements RecallRepository {
     return statement.all(date).map((row) => this.mapCardRow(row));
   }
 
+  listCardsTouchedOnDate(date: string): Card[] {
+    const statement = this.db.prepare(`
+      SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             source_thread_ids,
+             first_learned_at, review_stage, last_reviewed_at, next_review_at,
+             difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+             anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
+      FROM cards
+      WHERE COALESCE(anki_mutation_date, first_learned_at) = ?
+      ORDER BY question ASC
+    `);
+    return statement.all(date).map((row) => this.mapCardRow(row));
+  }
+
   listAnkiSyncCards(date: string): Card[] {
     const statement = this.db.prepare(`
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,

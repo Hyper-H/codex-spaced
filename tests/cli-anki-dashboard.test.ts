@@ -15,13 +15,13 @@ function okResult(result: unknown): Response {
   });
 }
 
-function buildAnkiFetchStub() {
+function buildAnkiFetchStub(deckName = "Codex Recall") {
   const requestedOrdinal = Math.floor(Date.parse("2026-04-07T00:00:00Z") / 86_400_000);
   return async (_url: string | URL | Request, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
     switch (payload.action) {
       case "deckNames":
-        return okResult(["Codex Recall"]);
+        return okResult([deckName]);
       case "modelNames":
         return okResult(["Codex Recall Basic"]);
       case "modelFieldNames":
@@ -29,7 +29,7 @@ function buildAnkiFetchStub() {
       case "findCards":
         return okResult([11]);
       case "cardsInfo":
-        return okResult([{ cardId: 11, note: 501, deckName: "Codex Recall", due: requestedOrdinal - 1 }]);
+        return okResult([{ cardId: 11, note: 501, deckName, due: requestedOrdinal - 1 }]);
       case "notesInfo":
         return okResult([
           {
@@ -60,10 +60,11 @@ test("review remind CLI uses Anki due data", async () => {
     const result = await executeCli(
       ["review", "remind", "--date", "2026-04-07", "--db", dbPath],
       { ...process.env, ANKI_CONNECT_ENABLED: "1" }
-    ) as { due_count: number; topics: string[] };
+    ) as { due_count: number; topics: string[]; open_in_anki_url: string };
 
     assert.equal(result.due_count, 1);
     assert.deepEqual(result.topics, ["sqlite", "storage"]);
+    assert.match(result.open_in_anki_url, /Codex%20Recall/);
   } finally {
     globalThis.fetch = originalFetch;
     await rm(workspace, { recursive: true, force: true });
@@ -167,6 +168,61 @@ test("dashboard today CLI writes a snapshot html file", async () => {
     assert.match(html, /Open in Anki/);
   } finally {
     globalThis.fetch = originalFetch;
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("review remind handoff url respects the configured deck name", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-cli-custom-deck-"));
+  const dbPath = join(workspace, "test.db");
+
+  try {
+    globalThis.fetch = buildAnkiFetchStub("Custom Deck") as typeof fetch;
+    const result = await executeCli(
+      ["review", "remind", "--date", "2026-04-07", "--db", dbPath],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1", ANKI_DECK_NAME: "Custom Deck" }
+    ) as { open_in_anki_url: string };
+
+    assert.match(result.open_in_anki_url, /Custom%20Deck/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard today degrades gracefully when Anki is unavailable", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-dashboard-degraded-"));
+  const dbPath = join(workspace, "test.db");
+  const outputDir = join(workspace, "out");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveDailySummary({
+      date: "2026-04-07",
+      title: "Daily Learning Log - 2026-04-07",
+      summary: "Today focused on storage and auth edges.",
+      topics: ["sqlite", "oauth"],
+      keyLearnings: ["SQLite keeps the MVP local-first."],
+      problemsSolved: ["Review data shape"],
+      weakPoints: ["OAuth callback details"],
+      reviewSuggestions: ["Review OAuth state validation"],
+      threadsCount: 2,
+      generatedAt: "2026-04-07T00:00:00.000Z"
+    });
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-07", "--db", dbPath, "--output-dir", outputDir],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { reminder: { error: string | null }; snapshot_path: string };
+
+    assert.match(String(result.reminder.error ?? ""), /not configured/i);
+    const html = await readFile(result.snapshot_path, "utf8");
+    assert.match(html, /temporarily unavailable/i);
+    assert.match(html, /Daily Learning Log - 2026-04-07/);
+  } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
   }

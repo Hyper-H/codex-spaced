@@ -226,6 +226,60 @@ test("AnkiAdapter lists due cards from the default deck", async () => {
   ]);
 });
 
+test("AnkiAdapter applies limit after due-date filtering", async () => {
+  const requestedDate = "2026-04-07";
+  const requestedOrdinal = Math.floor(Date.parse(`${requestedDate}T00:00:00Z`) / 86_400_000);
+  const adapter = new AnkiAdapter({
+    fetchImpl: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
+      if (payload.action === "deckNames") {
+        return okResult([ANKI_DEFAULTS.deckName]);
+      }
+      if (payload.action === "modelNames") {
+        return okResult([ANKI_DEFAULTS.modelName]);
+      }
+      if (payload.action === "modelFieldNames") {
+        return okResult(ANKI_DEFAULTS.requiredFields);
+      }
+      if (payload.action === "findCards") {
+        return okResult([11, 12]);
+      }
+      if (payload.action === "cardsInfo") {
+        return okResult([
+          { cardId: 11, note: 501, deckName: ANKI_DEFAULTS.deckName, due: requestedOrdinal + 5 },
+          { cardId: 12, note: 502, deckName: ANKI_DEFAULTS.deckName, due: requestedOrdinal - 1 }
+        ]);
+      }
+      if (payload.action === "notesInfo") {
+        return okResult([
+          {
+            noteId: 501,
+            cards: [11],
+            fields: {
+              Question: { value: "Future" },
+              Answer: { value: "Not yet." }
+            },
+            tags: ["future"]
+          },
+          {
+            noteId: 502,
+            cards: [12],
+            fields: {
+              Question: { value: "Due now" },
+              Answer: { value: "Review me." }
+            },
+            tags: ["due"]
+          }
+        ]);
+      }
+      throw new Error(`Unexpected action: ${payload.action}`);
+    }
+  });
+
+  const dueCards = await adapter.listDueCards(requestedDate, 1);
+  assert.deepEqual(dueCards.map((card) => card.cardId), ["12"]);
+});
+
 test("AnkiAdapter rejects missing required model fields", async () => {
   const adapter = new AnkiAdapter({
     fetchImpl: async (_url, init) => {
