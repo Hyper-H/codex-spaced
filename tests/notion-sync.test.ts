@@ -133,10 +133,14 @@ test("reviewed cards do not publish to Notion on the review date", async () => {
 
     const cardId = repo.listDueCards("2026-04-04")[0]?.cardId;
     assert.ok(cardId);
+    const previousSyncState = repo.getSyncState("card", cardId);
     app.gradeReview("2026-04-04", cardId, "good");
 
     const report = await app.sync("2026-04-04", false);
     assert.ok(!report.items.some((item) => item.entityType === "card" && item.entityId === cardId));
+    const nextSyncState = repo.getSyncState("card", cardId);
+    assert.equal(nextSyncState?.status, previousSyncState?.status);
+    assert.equal(nextSyncState?.remoteId, previousSyncState?.remoteId);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
@@ -163,10 +167,14 @@ test("review-only card mutations do not publish on later dates either", async ()
 
     const cardId = repo.listDueCards("2026-04-04")[0]?.cardId;
     assert.ok(cardId);
+    const previousSyncState = repo.getSyncState("card", cardId);
     app.gradeReview("2026-04-04", cardId, "good");
 
     const report = await app.sync("2026-04-05", false);
     assert.ok(!report.items.some((item) => item.entityType === "card" && item.entityId === cardId));
+    const nextSyncState = repo.getSyncState("card", cardId);
+    assert.equal(nextSyncState?.status, previousSyncState?.status);
+    assert.equal(nextSyncState?.remoteId, previousSyncState?.remoteId);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
@@ -190,6 +198,7 @@ test("sync candidates do not include future-dated pending rows", async () => {
       force: false,
       debug: false
     });
+    await app.sync("2026-04-03", false);
 
     const cardId = repo.listDueCards("2026-04-04")[0]?.cardId;
     assert.ok(cardId);

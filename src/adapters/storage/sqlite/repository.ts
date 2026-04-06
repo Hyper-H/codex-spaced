@@ -656,7 +656,6 @@ export class SqliteRepository implements RecallRepository {
       entry.recordedAt
     );
     updateCard.run(entry.nextStage, entry.nextReviewAt, entry.grade, entry.reviewedOn, entry.cardId);
-    this.markSyncPending("card", entry.cardId, entry.reviewedOn);
   }
 
   listReviewHistory(cardId: string): ReviewHistoryEntry[] {
