@@ -1,4 +1,4 @@
-import { Card, DailySummary, LearningExtraction, ReviewQueue, Thread } from "./domain.js";
+import { Card, DailySummary, LearningExtraction, ReviewQueue, ReviewReminder, Thread, TodayDashboardData } from "./domain.js";
 
 export interface ThreadSource {
   collectByDate(date: string, limit?: number): Promise<Thread[]>;
@@ -54,7 +54,12 @@ export interface RecallRepository {
   saveDailySummary(summary: DailySummary): void;
   getDailySummary(date: string): DailySummary | null;
   removeDailySummary(date: string): void;
-  saveCards(cards: Card[], queueSync?: boolean): number;
+  saveCards(cards: Card[], queueSync?: boolean, mutationDate?: string): number;
+  listAnkiSyncCards(date: string): Card[];
+  markAnkiSyncPending(cardId: string, mutationDate: string): void;
+  markAnkiSyncDeferred(cardId: string, mutationDate: string): void;
+  markAnkiSyncSuccess(cardId: string, noteId: string, cardIds: string[]): void;
+  markAnkiSyncFailure(cardId: string, error: string): void;
   removeObsoleteCardsForDate(date: string, sourceThreadIds: string[], activeCardIds: string[], pruneThreadIds?: string[], queueSync?: boolean): number;
   listCardsByDate(date: string): Card[];
   listDueCards(date: string): Card[];
@@ -120,3 +125,7 @@ export interface DailyPipelineResult {
 }
 
 export interface ReviewQueueResult extends ReviewQueue {}
+
+export interface ReviewReminderResult extends ReviewReminder {}
+
+export interface TodayDashboardResult extends TodayDashboardData {}

@@ -125,6 +125,12 @@ test("AnkiAdapter updates existing notes by id", async () => {
       if (payload.action === "updateNoteFields") {
         return okResult(null);
       }
+      if (payload.action === "removeTags") {
+        return okResult(null);
+      }
+      if (payload.action === "addTags") {
+        return okResult(null);
+      }
       if (payload.action === "notesInfo") {
         return okResult([
           {
@@ -134,7 +140,7 @@ test("AnkiAdapter updates existing notes by id", async () => {
               Question: { value: "Why use SQLite?" },
               Answer: { value: "Because it is local-first." }
             },
-            tags: ["sqlite", "storage"]
+            tags: ["sqlite", "old-tag"]
           }
         ]);
       }
@@ -151,6 +157,8 @@ test("AnkiAdapter updates existing notes by id", async () => {
   const note = updateCall.params?.note as { id?: number; fields?: Record<string, string> };
   assert.equal(note.id, 77);
   assert.equal(note.fields?.Answer, "Because it is local-first.");
+  assert.ok(calls.some((call) => call.action === "removeTags"));
+  assert.ok(calls.some((call) => call.action === "addTags"));
 });
 
 test("AnkiAdapter lists due cards from the default deck", async () => {

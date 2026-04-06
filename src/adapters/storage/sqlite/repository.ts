@@ -290,7 +290,7 @@ export class SqliteRepository implements RecallRepository {
     this.clearSyncState("daily_summary", date);
   }
 
-  saveCards(cards: Card[], queueSync = true): number {
+  saveCards(cards: Card[], queueSync = true, mutationDate?: string): number {
     const insertStatement = this.db.prepare(`
       INSERT INTO cards (
         card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
@@ -384,12 +384,19 @@ export class SqliteRepository implements RecallRepository {
             card.canonicalKey
           );
           if (queueSync) {
-            this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
-          } else if (existingSyncState) {
-            this.markSyncDeferred("card", String(existing.card_id), card.firstLearnedAt);
+            this.markAnkiSyncPending(String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+            this.markSyncPending("card", String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+          } else {
+            this.markAnkiSyncDeferred(String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+            if (existingSyncState) {
+              this.markSyncDeferred("card", String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+            }
           }
         } else if (queueSync && (!existingSyncState || existingSyncState.status === "deferred")) {
-          this.markSyncPending("card", String(existing.card_id), card.firstLearnedAt);
+          this.markAnkiSyncPending(String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+          this.markSyncPending("card", String(existing.card_id), mutationDate ?? card.firstLearnedAt);
+        } else if (!queueSync) {
+          this.markAnkiSyncDeferred(String(existing.card_id), mutationDate ?? card.firstLearnedAt);
         }
       } else {
         const existingById = this.getCardById(card.cardId);
@@ -406,9 +413,13 @@ export class SqliteRepository implements RecallRepository {
           existingById.sourceThreadIds.join("|") === card.sourceThreadIds.join("|")
         ) {
           if (queueSync && (!existingSyncState || existingSyncState.status === "deferred")) {
-            this.markSyncPending("card", card.cardId, card.firstLearnedAt);
-          } else if (!queueSync && existingSyncState) {
-            this.markSyncDeferred("card", card.cardId, card.firstLearnedAt);
+            this.markAnkiSyncPending(card.cardId, mutationDate ?? card.firstLearnedAt);
+            this.markSyncPending("card", card.cardId, mutationDate ?? card.firstLearnedAt);
+          } else if (!queueSync) {
+            this.markAnkiSyncDeferred(card.cardId, mutationDate ?? card.firstLearnedAt);
+            if (existingSyncState) {
+              this.markSyncDeferred("card", card.cardId, mutationDate ?? card.firstLearnedAt);
+            }
           }
           written += 1;
           continue;
@@ -432,7 +443,10 @@ export class SqliteRepository implements RecallRepository {
           nowIso()
         );
         if (queueSync) {
-          this.markSyncPending("card", card.cardId, card.firstLearnedAt);
+          this.markAnkiSyncPending(card.cardId, mutationDate ?? card.firstLearnedAt);
+          this.markSyncPending("card", card.cardId, mutationDate ?? card.firstLearnedAt);
+        } else {
+          this.markAnkiSyncDeferred(card.cardId, mutationDate ?? card.firstLearnedAt);
         }
       }
       written += 1;
@@ -520,8 +534,10 @@ export class SqliteRepository implements RecallRepository {
           ) {
             updateSourceThreadIds.run(nextSourceIds, nextSourceThreadId, nextFirstLearnedAt, nextNextReviewAt, cardId);
             if (queueSync) {
+              this.markAnkiSyncPending(cardId, nextFirstLearnedAt);
               this.markSyncPending("card", cardId, nextFirstLearnedAt);
             } else {
+              this.markAnkiSyncDeferred(cardId, nextFirstLearnedAt);
               this.markSyncDeferred("card", cardId, nextFirstLearnedAt);
             }
           }
@@ -550,10 +566,25 @@ export class SqliteRepository implements RecallRepository {
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
              source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
-             difficulty, status
+             difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+             anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
       FROM cards
       WHERE first_learned_at = ?
       ORDER BY question ASC
+    `);
+    return statement.all(date).map((row) => this.mapCardRow(row));
+  }
+
+  listAnkiSyncCards(date: string): Card[] {
+    const statement = this.db.prepare(`
+      SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
+             source_thread_ids,
+             first_learned_at, review_stage, last_reviewed_at, next_review_at,
+             difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+             anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
+      FROM cards
+      WHERE anki_sync_status IN ('pending', 'failed') AND COALESCE(anki_mutation_date, first_learned_at) <= ?
+      ORDER BY COALESCE(anki_mutation_date, first_learned_at) ASC, question ASC
     `);
     return statement.all(date).map((row) => this.mapCardRow(row));
   }
@@ -563,7 +594,8 @@ export class SqliteRepository implements RecallRepository {
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
              source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
-             difficulty, status
+             difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+             anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
       FROM cards
       WHERE status = 'active' AND next_review_at <= ?
       ORDER BY next_review_at ASC, question ASC
@@ -576,7 +608,8 @@ export class SqliteRepository implements RecallRepository {
       SELECT card_id, canonical_key, question, answer, key_points_json, tags_json, source_thread_id,
              source_thread_ids,
              first_learned_at, review_stage, last_reviewed_at, next_review_at,
-             difficulty, status
+             difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+             anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
       FROM cards
       WHERE card_id = ?
     `);
@@ -861,6 +894,53 @@ export class SqliteRepository implements RecallRepository {
     this.db.prepare(`DELETE FROM sync_state WHERE entity_type = ? AND entity_id = ?`).run(entityType, entityId);
   }
 
+  markAnkiSyncPending(cardId: string, mutationDate: string): void {
+    this.db.prepare(`
+      UPDATE cards
+      SET anki_sync_status = 'pending',
+          anki_mutation_date = ?,
+          anki_last_attempt_at = NULL,
+          anki_last_error = NULL
+      WHERE card_id = ?
+    `).run(mutationDate, cardId);
+  }
+
+  markAnkiSyncDeferred(cardId: string, mutationDate: string): void {
+    this.db.prepare(`
+      UPDATE cards
+      SET anki_sync_status = 'deferred',
+          anki_mutation_date = ?,
+          anki_last_error = NULL
+      WHERE card_id = ?
+    `).run(mutationDate, cardId);
+  }
+
+  markAnkiSyncSuccess(cardId: string, noteId: string, cardIds: string[]): void {
+    const timestamp = nowIso();
+    this.db.prepare(`
+      UPDATE cards
+      SET anki_note_id = ?,
+          anki_card_ids_json = ?,
+          anki_sync_status = 'success',
+          anki_last_attempt_at = ?,
+          anki_last_success_at = ?,
+          anki_last_error = NULL
+      WHERE card_id = ?
+    `).run(noteId, toJson(cardIds), timestamp, timestamp, cardId);
+  }
+
+  markAnkiSyncFailure(cardId: string, error: string): void {
+    const timestamp = nowIso();
+    this.db.prepare(`
+      UPDATE cards
+      SET anki_sync_status = 'failed',
+          anki_retry_count = COALESCE(anki_retry_count, 0) + 1,
+          anki_last_attempt_at = ?,
+          anki_last_error = ?
+      WHERE card_id = ?
+    `).run(timestamp, error, cardId);
+  }
+
   private mapThreadRow(row: Record<string, unknown>): Thread {
     return {
       threadId: String(row.thread_id),
@@ -890,7 +970,15 @@ export class SqliteRepository implements RecallRepository {
       lastReviewedAt: row.last_reviewed_at ? String(row.last_reviewed_at) : null,
       nextReviewAt: String(row.next_review_at),
       difficulty: String(row.difficulty) as Card["difficulty"],
-      status: String(row.status) as Card["status"]
+      status: String(row.status) as Card["status"],
+      ankiNoteId: row.anki_note_id ? String(row.anki_note_id) : null,
+      ankiCardIds: row.anki_card_ids_json ? fromJson(String(row.anki_card_ids_json)) : [],
+      ankiSyncStatus: String(row.anki_sync_status ?? "not_synced") as Exclude<Card["ankiSyncStatus"], undefined>,
+      ankiMutationDate: row.anki_mutation_date ? String(row.anki_mutation_date) : null,
+      ankiRetryCount: Number(row.anki_retry_count ?? 0),
+      ankiLastAttemptAt: row.anki_last_attempt_at ? String(row.anki_last_attempt_at) : null,
+      ankiLastSuccessAt: row.anki_last_success_at ? String(row.anki_last_success_at) : null,
+      ankiLastError: row.anki_last_error ? String(row.anki_last_error) : null
     };
   }
 }

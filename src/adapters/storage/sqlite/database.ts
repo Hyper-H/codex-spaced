@@ -66,6 +66,14 @@ export function openDatabase(dbPath: string): DatabaseSync {
       next_review_at TEXT NOT NULL,
       difficulty TEXT NOT NULL,
       status TEXT NOT NULL,
+      anki_note_id TEXT,
+      anki_card_ids_json TEXT NOT NULL DEFAULT '[]',
+      anki_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+      anki_mutation_date TEXT,
+      anki_retry_count INTEGER NOT NULL DEFAULT 0,
+      anki_last_attempt_at TEXT,
+      anki_last_success_at TEXT,
+      anki_last_error TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -99,6 +107,14 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
   addColumnIfMissing(database, "cards", "canonical_key", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, "cards", "source_thread_ids", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "cards", "anki_note_id", "TEXT");
+  addColumnIfMissing(database, "cards", "anki_card_ids_json", "TEXT NOT NULL DEFAULT '[]'");
+  addColumnIfMissing(database, "cards", "anki_sync_status", "TEXT NOT NULL DEFAULT 'not_synced'");
+  addColumnIfMissing(database, "cards", "anki_mutation_date", "TEXT");
+  addColumnIfMissing(database, "cards", "anki_retry_count", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(database, "cards", "anki_last_attempt_at", "TEXT");
+  addColumnIfMissing(database, "cards", "anki_last_success_at", "TEXT");
+  addColumnIfMissing(database, "cards", "anki_last_error", "TEXT");
   addColumnIfMissing(database, "sync_state", "remote_id", "TEXT");
   addColumnIfMissing(database, "sync_state", "mutation_date", "TEXT");
   addColumnIfMissing(database, "sync_state", "deleted", "INTEGER NOT NULL DEFAULT 0");

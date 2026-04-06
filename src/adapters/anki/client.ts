@@ -114,6 +114,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
           fields
         }
       });
+      await this.syncTags(noteId, card.tags);
     } else {
       noteId = await this.request<number>("addNote", {
         note: {
@@ -192,6 +193,30 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     return note;
   }
 
+  private async syncTags(noteId: number, nextTags: string[]): Promise<void> {
+    const note = await this.getNoteInfo(noteId);
+    const currentTags = new Set((note.tags ?? []).map((tag) => tag.trim()).filter(Boolean));
+    const desiredTags = [...new Set(nextTags.map((tag) => tag.trim()).filter(Boolean))];
+    const desiredSet = new Set(desiredTags);
+
+    const tagsToRemove = [...currentTags].filter((tag) => !desiredSet.has(tag));
+    const tagsToAdd = desiredTags.filter((tag) => !currentTags.has(tag));
+
+    if (tagsToRemove.length > 0) {
+      await this.request<null>("removeTags", {
+        notes: [noteId],
+        tags: tagsToRemove.join(" ")
+      });
+    }
+
+    if (tagsToAdd.length > 0) {
+      await this.request<null>("addTags", {
+        notes: [noteId],
+        tags: tagsToAdd.join(" ")
+      });
+    }
+  }
+
   private async request<T>(action: string, params?: Record<string, unknown>): Promise<T> {
     const response = await this.fetchImpl(this.baseUrl, {
       method: "POST",
@@ -218,7 +243,17 @@ export class AnkiAdapter implements AnkiSyncAdapter {
   }
 }
 
-export function getAnkiConfigFromEnv(env: NodeJS.ProcessEnv): AnkiConfig {
+export function getAnkiConfigFromEnv(env: NodeJS.ProcessEnv): AnkiConfig | null {
+  const explicitlyEnabled =
+    env.ANKI_CONNECT_ENABLED === "1" ||
+    Boolean(env.ANKI_CONNECT_BASE_URL) ||
+    Boolean(env.ANKI_DECK_NAME) ||
+    Boolean(env.ANKI_MODEL_NAME);
+
+  if (!explicitlyEnabled) {
+    return null;
+  }
+
   return {
     baseUrl: env.ANKI_CONNECT_BASE_URL ?? DEFAULT_ANKI_BASE_URL,
     deckName: env.ANKI_DECK_NAME ?? DEFAULT_DECK_NAME,

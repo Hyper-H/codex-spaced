@@ -1,19 +1,54 @@
-import { runDailyPipeline, collectThreads, extractThreads, generateReviewCards, summarizeThreads, buildReviewQueue, previewDailyPipeline } from "../core/pipeline.js";
-import { ArtifactWriter, DailyPipelineOptions, NotionSyncAdapter, RecallRepository, SyncCandidate, ThreadSource } from "../core/contracts.js";
-import { Card, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
+import { buildReviewQueue, collectThreads, extractThreads, generateReviewCards, previewDailyPipeline, runDailyPipeline, summarizeThreads } from "../core/pipeline.js";
+import {
+  AnkiSyncAdapter,
+  ArtifactWriter,
+  DailyPipelineOptions,
+  NotionSyncAdapter,
+  RecallRepository,
+  SyncCandidate
+} from "../core/contracts.js";
+import {
+  Card,
+  DailySummary,
+  ReviewReminder,
+  ReviewReminderCard,
+  TodayDashboardData,
+  assertValidDate,
+  nowIso
+} from "../core/domain.js";
 import { advanceStage, scheduleNextReview } from "../core/scheduler.js";
 
-export interface SyncReport {
+export interface NotionSyncReport {
   status: "dry_run" | "success" | "failed" | "not_configured";
   items: Array<SyncCandidate & { result?: "success" | "failed"; error?: string }>;
 }
 
+export interface AnkiSyncReport {
+  status: "dry_run" | "success" | "failed" | "not_configured";
+  items: Array<{
+    cardId: string;
+    noteId: string | null;
+    cardIds: string[];
+    result?: "success" | "failed";
+    error?: string;
+  }>;
+}
+
+function buildAnkiBrowseUrl(): string {
+  return `anki://x-callback-url/browse?query=${encodeURIComponent('deck:"Codex Recall" is:due')}`;
+}
+
+function topicsFromDueCards(cards: ReviewReminderCard[]): string[] {
+  return [...new Set(cards.flatMap((card) => card.tags))].sort();
+}
+
 export class RecallApp {
   constructor(
-    private readonly source: ThreadSource,
+    private readonly source: { collectByDate(date: string, limit?: number): Promise<import("../core/domain.js").Thread[]> },
     private readonly repo: RecallRepository,
     private readonly writer: ArtifactWriter,
-    private readonly notionSync: NotionSyncAdapter | null
+    private readonly notionSyncAdapter: NotionSyncAdapter | null,
+    private readonly ankiSyncAdapter: AnkiSyncAdapter | null = null
   ) {}
 
   async collect(options: DailyPipelineOptions) {
@@ -36,6 +71,91 @@ export class RecallApp {
     return buildReviewQueue(this.repo, date, limit);
   }
 
+  async reviewRemind(date: string, limit?: number): Promise<ReviewReminder> {
+    assertValidDate(date);
+    if (!this.ankiSyncAdapter) {
+      throw new Error("Anki adapter is not configured.");
+    }
+
+    const dueCards = await this.ankiSyncAdapter.listDueCards(limit);
+    return {
+      date,
+      dueCount: dueCards.length,
+      topics: topicsFromDueCards(dueCards),
+      dueCards,
+      openInAnkiUrl: buildAnkiBrowseUrl(),
+      generatedAt: nowIso()
+    };
+  }
+
+  async todayDashboard(date: string, limit?: number): Promise<TodayDashboardData> {
+    assertValidDate(date);
+    return {
+      date,
+      summary: this.repo.getDailySummary(date),
+      newCards: this.repo.listCardsByDate(date),
+      reminder: await this.reviewRemind(date, limit),
+      generatedAt: nowIso()
+    };
+  }
+
+  async ankiSync(date: string, dryRun: boolean): Promise<AnkiSyncReport> {
+    assertValidDate(date);
+    const cards = this.repo.listAnkiSyncCards(date);
+
+    if (dryRun) {
+      return {
+        status: "dry_run",
+        items: cards.map((card) => ({
+          cardId: card.cardId,
+          noteId: card.ankiNoteId ?? null,
+          cardIds: card.ankiCardIds ?? []
+        }))
+      };
+    }
+
+    if (!this.ankiSyncAdapter) {
+      return { status: "not_configured", items: [] };
+    }
+
+    if (cards.length === 0) {
+      return { status: "success", items: [] };
+    }
+
+    await this.ankiSyncAdapter.validateDeckAndModel();
+    const items: AnkiSyncReport["items"] = [];
+    let failed = false;
+
+    for (const card of cards) {
+      try {
+        const result = await this.ankiSyncAdapter.syncCard(card, card.ankiNoteId ?? null);
+        this.repo.markAnkiSyncSuccess(card.cardId, result.remoteId, result.cardIds);
+        items.push({
+          cardId: card.cardId,
+          noteId: result.remoteId,
+          cardIds: result.cardIds,
+          result: "success"
+        });
+      } catch (error) {
+        failed = true;
+        const message = error instanceof Error ? error.message : String(error);
+        this.repo.markAnkiSyncFailure(card.cardId, message);
+        items.push({
+          cardId: card.cardId,
+          noteId: card.ankiNoteId ?? null,
+          cardIds: card.ankiCardIds ?? [],
+          result: "failed",
+          error: message
+        });
+      }
+    }
+
+    return {
+      status: failed ? "failed" : "success",
+      items
+    };
+  }
+
   async runDaily(options: DailyPipelineOptions) {
     const pipeline = options.dryRun
       ? await previewDailyPipeline(this.source, {
@@ -43,38 +163,15 @@ export class RecallApp {
           ...(typeof options.limit === "number" ? { limit: options.limit } : {})
         })
       : await runDailyPipeline(this.source, this.repo, this.writer, options);
-    const sync = options.dryRun ? {
-      status: "dry_run" as const,
-      items: [
-        ...(pipeline.summary
-          ? [{
-              entityType: "daily_summary" as const,
-              entityId: pipeline.summary.date,
-              remoteId: null,
-              payload: pipeline.summary,
-              deleted: false,
-              result: null,
-              error: null
-            }]
-          : []),
-        ...pipeline.cards.map((card) => ({
-          entityType: "card" as const,
-          entityId: card.cardId,
-          remoteId: null,
-          payload: card,
-          deleted: false,
-          result: null,
-          error: null
-        }))
-      ]
-    } : pipeline.partialRefresh ? null : await this.sync(options.date, options.dryRun);
+
+    const ankiSync = pipeline.partialRefresh ? null : await this.ankiSync(options.date, options.dryRun);
 
     return {
       threadsCollected: pipeline.threads.length,
       extractionsGenerated: pipeline.extractions.length,
       cardsGenerated: pipeline.cards.length,
       summary: pipeline.summary,
-      sync,
+      ankiSync,
       partialRefresh: pipeline.partialRefresh,
       remainingThreadCount: pipeline.remainingThreadCount
     };
@@ -115,7 +212,7 @@ export class RecallApp {
     };
   }
 
-  async sync(date: string, dryRun: boolean): Promise<SyncReport> {
+  async notionSync(date: string, dryRun: boolean): Promise<NotionSyncReport> {
     assertValidDate(date);
     const items = this.repo.listSyncCandidates(date);
 
@@ -127,11 +224,11 @@ export class RecallApp {
       return { status: "success", items: [] };
     }
 
-    if (!this.notionSync) {
+    if (!this.notionSyncAdapter) {
       return { status: "not_configured", items };
     }
 
-    const results: SyncReport["items"] = [];
+    const results: NotionSyncReport["items"] = [];
     let failed = false;
 
     const writableItems = items.filter((item) => !item.deleted);
@@ -143,7 +240,7 @@ export class RecallApp {
           this.repo.clearSyncState(candidate.entityType, candidate.entityId);
           continue;
         }
-        await this.notionSync?.archiveEntry(candidate.remoteId);
+        await this.notionSyncAdapter.archiveEntry(candidate.remoteId);
         this.repo.clearSyncState(candidate.entityType, candidate.entityId);
         results.push({ ...candidate, result: "success" });
       } catch (error) {
@@ -156,7 +253,7 @@ export class RecallApp {
 
     try {
       if (writableItems.length > 0) {
-        await this.notionSync.validateSchemas();
+        await this.notionSyncAdapter.validateSchemas();
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -178,9 +275,9 @@ export class RecallApp {
       try {
         let syncResult;
         if (candidate.entityType === "daily_summary") {
-          syncResult = await this.notionSync.syncDailySummary(candidate.payload as DailySummary, candidate.remoteId);
+          syncResult = await this.notionSyncAdapter.syncDailySummary(candidate.payload as DailySummary, candidate.remoteId);
         } else {
-          syncResult = await this.notionSync.syncCard(candidate.payload as Card, candidate.remoteId);
+          syncResult = await this.notionSyncAdapter.syncCard(candidate.payload as Card, candidate.remoteId);
         }
         this.repo.markSyncSuccess(candidate.entityType, candidate.entityId, syncResult.remoteId);
         results.push({ ...candidate, remoteId: syncResult.remoteId, result: "success" });
@@ -201,5 +298,9 @@ export class RecallApp {
       status: failed ? "failed" : "success",
       items: results
     };
+  }
+
+  async sync(date: string, dryRun: boolean): Promise<NotionSyncReport> {
+    return this.notionSync(date, dryRun);
   }
 }

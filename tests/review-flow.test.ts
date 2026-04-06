@@ -7,98 +7,131 @@ import { tmpdir } from "node:os";
 import { JsonThreadSource } from "../src/adapters/codex-source/fixture-thread-source.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
-import { ArtifactWriter } from "../src/core/contracts.js";
+import { AnkiSyncAdapter, ArtifactWriter } from "../src/core/contracts.js";
 import { RecallApp } from "../src/host/app.js";
 
 class MemoryWriter implements ArtifactWriter {
   async write(): Promise<void> {}
 }
 
-test("gradeReview only grades due cards and persists review history", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-"));
+class FakeAnkiAdapter implements AnkiSyncAdapter {
+  constructor(private readonly dueCards = [
+    {
+      noteId: "note_1",
+      cardId: "card_1",
+      deckName: "Codex Recall",
+      due: 1,
+      question: "Why use SQLite?",
+      answer: "It keeps the MVP local-first.",
+      tags: ["sqlite", "storage"]
+    },
+    {
+      noteId: "note_2",
+      cardId: "card_2",
+      deckName: "Codex Recall",
+      due: 3,
+      question: "Why validate OAuth state?",
+      answer: "To prevent CSRF.",
+      tags: ["oauth", "security"]
+    }
+  ]) {}
+
+  async validateDeckAndModel(): Promise<void> {}
+
+  async syncCard() {
+    return {
+      remoteId: "unused",
+      cardIds: []
+    };
+  }
+
+  async listDueCards(limit?: number) {
+    return typeof limit === "number" ? this.dueCards.slice(0, limit) : this.dueCards;
+  }
+}
+
+test("reviewRemind uses Anki due data instead of the local scheduler", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-remind-"));
   const dbPath = join(workspace, "cache", "test.db");
   const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
-  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null);
+  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null, new FakeAnkiAdapter());
 
   try {
-    await app.runDaily({
-      date: "2026-04-03",
-      dryRun: false,
-      force: false,
-      debug: false
-    });
-
-    const dueCard = repo.listDueCards("2026-04-04")[0];
-    assert.ok(dueCard);
-    assert.throws(() => app.gradeReview("2026-04-03", dueCard.cardId, "good"), /not due/);
-
-    const result = app.gradeReview("2026-04-04", dueCard.cardId, "good");
-    assert.equal(result.nextStage, 1);
-    assert.equal(result.history.length, 1);
-    assert.equal(result.history[0]?.reviewedOn, "2026-04-04");
-
-    const updatedCard = repo.getCardById(dueCard.cardId);
-    assert.equal(updatedCard?.lastReviewedAt, "2026-04-04");
+    const reminder = await app.reviewRemind("2026-04-07");
+    assert.equal(reminder.dueCount, 2);
+    assert.deepEqual(reminder.topics, ["oauth", "security", "sqlite", "storage"]);
+    assert.match(reminder.openInAnkiUrl, /^anki:\/\//);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });
 
-test("review queues respect the requested limit", async () => {
+test("reviewRemind respects the requested limit", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-limit-"));
   const dbPath = join(workspace, "cache", "test.db");
   const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
-  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null);
+  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null, new FakeAnkiAdapter());
 
   try {
-    await app.runDaily({
-      date: "2026-04-03",
-      dryRun: false,
-      force: false,
-      debug: false
-    });
-
-    const queue = app.reviewQueue("2026-04-04", 2);
-    assert.equal(queue.dueCards.length, 2);
+    const reminder = await app.reviewRemind("2026-04-07", 1);
+    assert.equal(reminder.dueCount, 1);
+    assert.equal(reminder.dueCards.length, 1);
+    assert.equal(reminder.dueCards[0]?.question, "Why use SQLite?");
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });
 
-test("gradeReview rejects suspended cards", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-review-suspended-"));
+test("todayDashboard combines summary, new cards, and reminder data", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-today-dashboard-"));
   const dbPath = join(workspace, "cache", "test.db");
+  const inputPath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
+  const app = new RecallApp(new JsonThreadSource(inputPath), repo, new MemoryWriter(), null, new FakeAnkiAdapter());
 
   try {
+    repo.saveDailySummary({
+      date: "2026-04-07",
+      title: "Daily Learning Log - 2026-04-07",
+      summary: "Today focused on storage and auth edges.",
+      topics: ["sqlite", "oauth"],
+      keyLearnings: ["SQLite keeps the MVP local-first."],
+      problemsSolved: ["Review data shape"],
+      weakPoints: ["OAuth callback details"],
+      reviewSuggestions: ["Review OAuth state validation"],
+      threadsCount: 2,
+      generatedAt: "2026-04-07T00:00:00.000Z"
+    });
     repo.saveCards([
       {
-        cardId: "card_suspended",
-        canonicalKey: "suspended card",
-        question: "Suspended?",
-        answer: "Yes.",
-        keyPoints: [],
-        tags: [],
-        sourceThreadId: "t-suspended",
-        sourceThreadIds: ["t-suspended"],
-        firstLearnedAt: "2026-04-03",
+        cardId: "card_local",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "It keeps the MVP local-first.",
+        keyPoints: ["Local state"],
+        tags: ["sqlite"],
+        sourceThreadId: "thread_local",
+        sourceThreadIds: ["thread_local"],
+        firstLearnedAt: "2026-04-07",
         reviewStage: 0,
         lastReviewedAt: null,
-        nextReviewAt: "2026-04-04",
+        nextReviewAt: "2026-04-08",
         difficulty: "good",
-        status: "suspended"
+        status: "active"
       }
-    ]);
+    ], false, "2026-04-07");
 
-    const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), null);
-    assert.throws(() => app.gradeReview("2026-04-04", "card_suspended", "good"), /suspended/);
+    const dashboard = await app.todayDashboard("2026-04-07", 1);
+    assert.equal(dashboard.summary?.title, "Daily Learning Log - 2026-04-07");
+    assert.equal(dashboard.newCards.length, 1);
+    assert.equal(dashboard.reminder.dueCards.length, 1);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

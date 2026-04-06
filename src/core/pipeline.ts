@@ -136,7 +136,7 @@ export async function generateReviewCards(
   const cards = generateCards(repo.listExtractionsByDate(options.date));
 
   if (!options.dryRun && cards.length > 0) {
-    repo.saveCards(cards);
+    repo.saveCards(cards, true, options.date);
     if (!skipCleanup) {
       const globallyActiveCardIds = generateCards(repo.listAllExtractions()).map((card) => card.cardId);
       repo.removeObsoleteCardsForDate(
@@ -197,7 +197,7 @@ export async function runDailyPipeline(
   if (remainingThreadCount > 0) {
     const partialCards = generateCards(extractions);
     if (partialCards.length > 0) {
-      repo.saveCards(partialCards, false);
+      repo.saveCards(partialCards, false, options.date);
     }
     const globallyActiveCardIds = generateCards([
       ...repo.listAllExtractions(),

@@ -1,4 +1,4 @@
-import { Card, DailyRunResult, DailySummary, LearningExtraction, ReviewQueue, Thread } from "../core/domain.js";
+import { Card, DailyRunResult, DailySummary, LearningExtraction, ReviewQueue, ReviewReminder, Thread, TodayDashboardData } from "../core/domain.js";
 import { SyncState } from "../core/contracts.js";
 
 export function serializeThread(thread: Thread) {
@@ -43,7 +43,15 @@ export function serializeCard(card: Card) {
     last_reviewed_at: card.lastReviewedAt,
     next_review_at: card.nextReviewAt,
     difficulty: card.difficulty,
-    status: card.status
+    status: card.status,
+    anki_note_id: card.ankiNoteId ?? null,
+    anki_card_ids: card.ankiCardIds ?? [],
+    anki_sync_status: card.ankiSyncStatus ?? "not_synced",
+    anki_mutation_date: card.ankiMutationDate ?? null,
+    anki_retry_count: card.ankiRetryCount ?? 0,
+    anki_last_attempt_at: card.ankiLastAttemptAt ?? null,
+    anki_last_success_at: card.ankiLastSuccessAt ?? null,
+    anki_last_error: card.ankiLastError ?? null
   };
 }
 
@@ -67,6 +75,35 @@ export function serializeReviewQueue(queue: ReviewQueue) {
     date: queue.date,
     due_cards: queue.dueCards.map(serializeCard),
     generated_at: queue.generatedAt
+  };
+}
+
+export function serializeReviewReminder(reminder: ReviewReminder) {
+  return {
+    date: reminder.date,
+    due_count: reminder.dueCount,
+    topics: reminder.topics,
+    due_cards: reminder.dueCards.map((card) => ({
+      note_id: card.noteId,
+      card_id: card.cardId,
+      deck_name: card.deckName,
+      due: card.due,
+      question: card.question,
+      answer: card.answer,
+      tags: card.tags
+    })),
+    open_in_anki_url: reminder.openInAnkiUrl,
+    generated_at: reminder.generatedAt
+  };
+}
+
+export function serializeTodayDashboard(data: TodayDashboardData) {
+  return {
+    date: data.date,
+    summary: data.summary ? serializeSummary(data.summary) : null,
+    new_cards: data.newCards.map(serializeCard),
+    reminder: serializeReviewReminder(data.reminder),
+    generated_at: data.generatedAt
   };
 }
 

@@ -55,6 +55,14 @@ export interface Card {
   nextReviewAt: string;
   difficulty: "good" | "easy" | "hard" | "forgot";
   status: "active" | "suspended";
+  ankiNoteId?: string | null;
+  ankiCardIds?: string[];
+  ankiSyncStatus?: "not_synced" | "pending" | "success" | "failed" | "deferred";
+  ankiMutationDate?: string | null;
+  ankiRetryCount?: number;
+  ankiLastAttemptAt?: string | null;
+  ankiLastSuccessAt?: string | null;
+  ankiLastError?: string | null;
 }
 
 export interface DailySummary {
@@ -82,6 +90,33 @@ export interface DailyRunResult {
 export interface ReviewQueue {
   date: string;
   dueCards: Card[];
+  generatedAt: string;
+}
+
+export interface ReviewReminderCard {
+  noteId: string;
+  cardId: string;
+  deckName: string;
+  due: number;
+  question: string;
+  answer: string;
+  tags: string[];
+}
+
+export interface ReviewReminder {
+  date: string;
+  dueCount: number;
+  topics: string[];
+  dueCards: ReviewReminderCard[];
+  openInAnkiUrl: string;
+  generatedAt: string;
+}
+
+export interface TodayDashboardData {
+  date: string;
+  summary: DailySummary | null;
+  newCards: Card[];
+  reminder: ReviewReminder;
   generatedAt: string;
 }
 

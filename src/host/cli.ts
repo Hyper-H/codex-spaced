@@ -1,11 +1,12 @@
 import { Card, DailySummary, assertValidDate } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
-import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewQueue, serializeSummary, serializeThread } from "./serializers.js";
+import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewReminder, serializeSummary, serializeThread, serializeTodayDashboard } from "./serializers.js";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { CliExecutionError, serializeCliError } from "./errors.js";
 import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
+import { writeTodayDashboardSnapshot } from "./dashboard/server.js";
 
 interface ParsedArgs {
   positional: string[];
@@ -17,22 +18,24 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "extract": ["date", "db", "output-dir", "dry-run", "debug", "force", "limit"],
   "summarize": ["date", "db", "output-dir", "dry-run", "debug", "force"],
   "cards generate": ["date", "db", "output-dir", "dry-run", "debug", "force"],
-  "review schedule": ["date", "db", "debug", "limit"],
-  "review grade": ["date", "db", "card-id", "grade", "debug"],
+  "anki sync": ["date", "db", "output-dir", "dry-run", "debug"],
+  "review remind": ["date", "db", "debug", "limit"],
+  "dashboard today": ["date", "db", "output-dir", "debug", "limit"],
   "notion sync": ["date", "db", "output-dir", "dry-run", "debug"],
   "run daily": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit"],
   "run review": ["date", "db", "debug", "limit"]
 };
 const BOOLEAN_FLAGS = new Set(["dry-run", "debug", "force"]);
-const VALUE_FLAGS = new Set(["date", "input", "db", "output-dir", "limit", "card-id", "grade"]);
+const VALUE_FLAGS = new Set(["date", "input", "db", "output-dir", "limit"]);
 
 const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
   "collect": 1,
   "extract": 1,
   "summarize": 1,
   "cards generate": 2,
-  "review schedule": 2,
-  "review grade": 2,
+  "anki sync": 2,
+  "review remind": 2,
+  "dashboard today": 2,
   "notion sync": 2,
   "run daily": 2,
   "run review": 2
@@ -192,11 +195,11 @@ function help(): string {
     "  codex-recall extract --date YYYY-MM-DD",
     "  codex-recall summarize --date YYYY-MM-DD",
     "  codex-recall cards generate --date YYYY-MM-DD",
-    "  codex-recall review schedule --date YYYY-MM-DD",
-    "  codex-recall review grade --date YYYY-MM-DD --card-id ID --grade good|easy|hard|forgot",
+    "  codex-recall anki sync --date YYYY-MM-DD [--dry-run]",
+    "  codex-recall review remind --date YYYY-MM-DD",
+    "  codex-recall dashboard today --date YYYY-MM-DD",
     "  codex-recall notion sync --date YYYY-MM-DD [--dry-run]",
-    "  codex-recall run daily --date YYYY-MM-DD",
-    "  codex-recall run review --date YYYY-MM-DD"
+    "  codex-recall run daily --date YYYY-MM-DD"
   ].join("\n");
 }
 
@@ -286,33 +289,23 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           partialRefresh: preview.partialRefresh,
           remainingThreadCount: preview.remainingThreadCount
         }),
-        sync: {
+        anki_sync: {
           status: "dry_run",
-          items: [
-            ...(preview.summary
-              ? [{
-                  entity_type: "daily_summary",
-                  entity_id: preview.summary.date,
-                  remote_id: null,
-                  result: null,
-                  error: null
-                }]
-              : []),
-            ...preview.cards.map((card) => ({
-              entity_type: "card",
-              entity_id: card.cardId,
-              remote_id: null,
+          items: preview.cards.map((card) => ({
+              card_id: card.cardId,
+              note_id: card.ankiNoteId ?? null,
+              card_ids: card.ankiCardIds ?? [],
               result: null,
               error: null
             }))
-          ]
+          
         }
       }, debugEnabled, {
         ...resolvedDebugMeta,
         threads_collected: preview.threads.length,
         extractions_generated: preview.extractions.length,
         cards_generated: preview.cards.length,
-        sync_status: "dry_run"
+        anki_sync_status: "dry_run"
       });
     }
 
@@ -357,42 +350,46 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       });
     }
 
-    if (command === "review schedule") {
-      stage = "review";
-      const queue = serializeReviewQueue(app.reviewQueue(date, pipelineOptions.limit));
-      return withDebug(queue, debugEnabled, {
-        ...resolvedDebugMeta,
-        due_cards_count: queue.due_cards.length
-      });
-    }
-
-    if (command === "review grade") {
-      stage = "review";
-      const cardId = requireStringFlag(parsed.flags, "card-id");
-      const grade = requireStringFlag(parsed.flags, "grade") as Card["difficulty"];
-      if (!["good", "easy", "hard", "forgot"].includes(grade)) {
-        throw new Error(`Unsupported grade: ${grade}`);
-      }
-
-      const result = app.gradeReview(date, cardId, grade);
+    if (command === "anki sync") {
+      stage = "anki sync";
+      const report = await app.ankiSync(date, booleanFlag(parsed.flags, "dry-run"));
       return withDebug({
-        card_id: result.cardId,
-        grade: result.grade,
-        next_stage: result.nextStage,
-        next_review_at: result.nextReviewAt,
-        review_history: result.history.map((entry) => ({
-          card_id: entry.cardId,
-          reviewed_on: entry.reviewedOn,
-          previous_stage: entry.previousStage,
-          next_stage: entry.nextStage,
-          grade: entry.grade,
-          previous_next_review_at: entry.previousNextReviewAt,
-          next_review_at: entry.nextReviewAt,
-          recorded_at: entry.recordedAt
+        status: report.status,
+        items: report.items.map((item) => ({
+          card_id: item.cardId,
+          note_id: item.noteId,
+          card_ids: item.cardIds,
+          result: item.result ?? null,
+          error: item.error ?? null
         }))
       }, debugEnabled, {
         ...resolvedDebugMeta,
-        review_history_count: result.history.length
+        anki_sync_candidate_count: report.items.length,
+        anki_sync_status: report.status
+      });
+    }
+
+    if (command === "review remind" || command === "run review") {
+      stage = "review";
+      const reminder = await app.reviewRemind(date, pipelineOptions.limit);
+      return withDebug(serializeReviewReminder(reminder), debugEnabled, {
+        ...resolvedDebugMeta,
+        due_cards_count: reminder.dueCount
+      });
+    }
+
+    if (command === "dashboard today") {
+      stage = "dashboard";
+      const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
+      const snapshotPath = await writeTodayDashboardSnapshot(paths.outputDir, dashboard);
+      return withDebug({
+        ...serializeTodayDashboard(dashboard),
+        snapshot_path: snapshotPath
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        due_cards_count: dashboard.reminder.dueCount,
+        new_cards_count: dashboard.newCards.length,
+        snapshot_path: snapshotPath
       });
     }
 
@@ -427,14 +424,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const result = await app.runDaily(pipelineOptions);
       return withDebug({
         ...serializeDailyRun(result),
-        sync: result.sync
+        anki_sync: result.ankiSync
           ? {
-              status: result.sync.status,
-              items: result.sync.items.map((item) => ({
-                entity_type: item.entityType,
-                entity_id: item.entityId,
-                remote_id: item.remoteId,
-                deleted: item.deleted,
+              status: result.ankiSync.status,
+              items: result.ankiSync.items.map((item) => ({
+                card_id: item.cardId,
+                note_id: item.noteId,
+                card_ids: item.cardIds,
                 result: item.result ?? null,
                 error: item.error ?? null
               }))
@@ -445,18 +441,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         threads_collected: result.threadsCollected,
         extractions_generated: result.extractionsGenerated,
         cards_generated: result.cardsGenerated,
-        sync_status: result.sync?.status ?? null,
+        anki_sync_status: result.ankiSync?.status ?? null,
         partial_refresh: result.partialRefresh ?? false,
         remaining_thread_count: result.remainingThreadCount ?? 0
-      });
-    }
-
-    if (command === "run review") {
-      stage = "review";
-      const queue = serializeReviewQueue(app.reviewQueue(date, pipelineOptions.limit));
-      return withDebug(queue, debugEnabled, {
-        ...resolvedDebugMeta,
-        due_cards_count: queue.due_cards.length
       });
     }
 

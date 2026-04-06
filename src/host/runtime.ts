@@ -1,3 +1,4 @@
+import { AnkiAdapter, getAnkiConfigFromEnv } from "../adapters/anki/client.js";
 import { resolve } from "node:path";
 import { FileArtifactWriter } from "../adapters/artifacts/file-artifact-writer.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
@@ -17,9 +18,11 @@ export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv) {
   const repo = new SqliteRepository(db);
   const source = new JsonThreadSource(paths.inputPath);
   const writer = new FileArtifactWriter(paths.outputDir);
+  const ankiConfig = getAnkiConfigFromEnv(env);
+  const ankiSync = ankiConfig ? new AnkiAdapter(ankiConfig) : null;
   const notionConfig = getNotionConfigFromEnv(env);
   const notionSync = notionConfig ? new NotionAdapter(notionConfig) : null;
-  const app = new RecallApp(source, repo, writer, notionSync);
+  const app = new RecallApp(source, repo, writer, notionSync, ankiSync);
 
   return {
     app,

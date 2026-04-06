@@ -9,5 +9,5 @@ if (!date) {
 
 const forwardedFlags = args.slice(1);
 const outputPath = resolve("data", "automation", `morning-review-${date}.json`);
-const result = await runAutomationCommand(["run", "review", "--date", date, ...forwardedFlags], outputPath);
+const result = await runAutomationCommand(["review", "remind", "--date", date, ...forwardedFlags], outputPath);
 process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

@@ -830,7 +830,7 @@ test("RecallApp.runDaily dry-run uses the in-memory preview pipeline", async () 
     assert.equal(result.extractionsGenerated, 3);
     assert.equal(result.cardsGenerated, 3);
     assert.equal(result.summary?.threadsCount, 2);
-    assert.equal(result.sync?.status, "dry_run");
+    assert.equal(result.ankiSync?.status, "dry_run");
     assert.equal(repo.listThreadsByDate("2026-04-03").length, 0);
   } finally {
     db.close();
