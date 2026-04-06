@@ -153,9 +153,29 @@ export class RecallApp {
       return { status: "success", items: [] };
     }
 
-    await this.ankiSyncAdapter.validateDeckAndModel();
     const items: AnkiSyncReport["items"] = [];
     let failed = false;
+
+    try {
+      await this.ankiSyncAdapter.validateDeckAndModel();
+    } catch (error) {
+      failed = true;
+      const message = error instanceof Error ? error.message : String(error);
+      for (const card of cards) {
+        this.repo.markAnkiSyncFailure(card.cardId, message);
+        items.push({
+          cardId: card.cardId,
+          noteId: card.ankiNoteId ?? null,
+          cardIds: card.ankiCardIds ?? [],
+          result: "failed",
+          error: message
+        });
+      }
+      return {
+        status: "failed",
+        items
+      };
+    }
 
     for (const card of cards) {
       try {

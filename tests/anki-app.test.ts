@@ -38,6 +38,12 @@ class SuccessfulAnkiAdapter implements AnkiSyncAdapter {
   }
 }
 
+class FailingValidateAnkiAdapter extends SuccessfulAnkiAdapter {
+  override async validateDeckAndModel(): Promise<void> {
+    throw new Error("deck missing");
+  }
+}
+
 class FailingNotionAdapter implements NotionSyncAdapter {
   async validateSchemas(): Promise<void> {
     throw new Error("notion should not run");
@@ -122,6 +128,53 @@ test("runDaily does not depend on Notion being available", async () => {
 
     assert.equal(result.ankiSync?.status, "success");
     assert.equal(repo.getDailySummary("2026-04-03")?.threadsCount, 2);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("ankiSync marks cards as failed when deck/model validation fails before per-card sync", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-anki-validate-fail-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const app = new RecallApp(
+    new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")),
+    repo,
+    new MemoryWriter(),
+    null,
+    new FailingValidateAnkiAdapter()
+  );
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_sync_fail",
+        canonicalKey: "why use sqlite",
+        question: "Why use SQLite?",
+        answer: "Because it is local-first.",
+        keyPoints: ["Local state"],
+        tags: ["sqlite"],
+        sourceThreadId: "thread_sync",
+        sourceThreadIds: ["thread_sync"],
+        firstLearnedAt: "2026-04-06",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-07",
+        difficulty: "good",
+        status: "active"
+      }
+    ], true, "2026-04-06");
+
+    const report = await app.ankiSync("2026-04-06", false);
+    assert.equal(report.status, "failed");
+    assert.equal(report.items[0]?.error, "deck missing");
+
+    const card = repo.getCardById("card_sync_fail");
+    assert.equal(card?.ankiSyncStatus, "failed");
+    assert.equal(card?.ankiLastError, "deck missing");
+    assert.equal(card?.ankiRetryCount, 1);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
