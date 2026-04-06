@@ -1,5 +1,6 @@
 import { AnkiSyncAdapter, AnkiSyncResult, DueReviewCardSnapshot } from "../../core/contracts.js";
 import { Card } from "../../core/domain.js";
+import { localCalendarDate } from "../../core/time.js";
 
 interface AnkiResponse<T> {
   result: T;
@@ -25,6 +26,7 @@ export interface AnkiConfig {
   deckName?: string;
   modelName?: string;
   fetchImpl?: typeof fetch;
+  todayDateProvider?: () => string;
 }
 
 const DEFAULT_ANKI_BASE_URL = "http://127.0.0.1:8765";
@@ -58,8 +60,8 @@ function dateOrdinal(date: string): number {
   return Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 }
 
-function buildDueQuery(deckName: string, date: string): string {
-  const todayOrdinal = dateOrdinal(new Date().toISOString().slice(0, 10));
+function buildDueQuery(deckName: string, date: string, todayDate: string): string {
+  const todayOrdinal = dateOrdinal(todayDate);
   const requestedOrdinal = dateOrdinal(date);
   const offset = requestedOrdinal - todayOrdinal;
   if (offset <= 0) {
@@ -73,6 +75,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
   private readonly baseUrl: string;
   private readonly deckName: string;
   private readonly modelName: string;
+  private readonly todayDateProvider: () => string;
   private validated = false;
 
   constructor(config: AnkiConfig = {}) {
@@ -80,6 +83,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     this.baseUrl = config.baseUrl ?? DEFAULT_ANKI_BASE_URL;
     this.deckName = config.deckName ?? DEFAULT_DECK_NAME;
     this.modelName = config.modelName ?? DEFAULT_MODEL_NAME;
+    this.todayDateProvider = config.todayDateProvider ?? (() => localCalendarDate());
   }
 
   async validateDeckAndModel(): Promise<void> {
@@ -110,6 +114,10 @@ export class AnkiAdapter implements AnkiSyncAdapter {
 
   getDeckName(): string {
     return this.deckName;
+  }
+
+  getTodayDate(): string {
+    return this.todayDateProvider();
   }
 
   async syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult> {
@@ -162,7 +170,7 @@ export class AnkiAdapter implements AnkiSyncAdapter {
     await this.validateDeckAndModel();
 
     const cardIds = await this.request<number[]>("findCards", {
-      query: buildDueQuery(this.deckName, date)
+      query: buildDueQuery(this.deckName, date, this.getTodayDate())
     });
     if (cardIds.length === 0) {
       return [];

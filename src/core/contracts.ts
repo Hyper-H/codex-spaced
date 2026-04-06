@@ -100,6 +100,7 @@ export interface AnkiSyncAdapter {
   syncCard(card: Card, remoteId: string | null): Promise<AnkiSyncResult>;
   listDueCards(date: string, limit?: number): Promise<DueReviewCardSnapshot[]>;
   getDeckName(): string;
+  getTodayDate(): string;
 }
 
 export interface NotionSyncAdapter {

@@ -42,6 +42,10 @@ class FakeAnkiAdapter implements AnkiSyncAdapter {
     return "Codex Recall";
   }
 
+  getTodayDate(): string {
+    return "2026-04-06";
+  }
+
   async syncCard() {
     return {
       remoteId: "unused",
@@ -83,8 +87,9 @@ test("reviewRemind respects the requested limit", async () => {
 
   try {
     const reminder = await app.reviewRemind("2026-04-07", 1);
-    assert.equal(reminder.dueCount, 1);
+    assert.equal(reminder.dueCount, 2);
     assert.equal(reminder.dueCards.length, 1);
+    assert.deepEqual(reminder.topics, ["oauth", "security", "sqlite", "storage"]);
     assert.equal(reminder.dueCards[0]?.question, "Why use SQLite?");
   } finally {
     db.close();
@@ -136,6 +141,7 @@ test("todayDashboard combines summary, new cards, and reminder data", async () =
     assert.equal(dashboard.summary?.title, "Daily Learning Log - 2026-04-07");
     assert.equal(dashboard.newCards.length, 1);
     assert.equal(dashboard.reminder.dueCards.length, 1);
+    assert.equal(dashboard.reminder.dueCount, 2);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });

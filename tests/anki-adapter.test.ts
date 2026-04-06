@@ -293,6 +293,37 @@ test("AnkiAdapter applies limit after due-date filtering", async () => {
   assert.deepEqual(dueCards.map((card) => card.cardId), ["12"]);
 });
 
+test("AnkiAdapter uses the provided local today-date provider for due queries", async () => {
+  const seenQueries: string[] = [];
+  const adapter = new AnkiAdapter({
+    todayDateProvider: () => "2026-04-07",
+    fetchImpl: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
+      if (payload.action === "deckNames") {
+        return okResult([ANKI_DEFAULTS.deckName]);
+      }
+      if (payload.action === "modelNames") {
+        return okResult([ANKI_DEFAULTS.modelName]);
+      }
+      if (payload.action === "modelFieldNames") {
+        return okResult(ANKI_DEFAULTS.requiredFields);
+      }
+      if (payload.action === "findCards") {
+        seenQueries.push(String((payload.params as { query?: string } | undefined)?.query ?? ""));
+        return okResult([]);
+      }
+      throw new Error(`Unexpected action: ${payload.action}`);
+    }
+  });
+
+  await adapter.listDueCards("2026-04-07");
+  await adapter.listDueCards("2026-04-08");
+  assert.deepEqual(seenQueries, [
+    `deck:"${ANKI_DEFAULTS.deckName}" is:due`,
+    `deck:"${ANKI_DEFAULTS.deckName}" prop:due<=1`
+  ]);
+});
+
 test("AnkiAdapter rejects missing required model fields", async () => {
   const adapter = new AnkiAdapter({
     fetchImpl: async (_url, init) => {

@@ -34,9 +34,8 @@ export interface AnkiSyncReport {
   }>;
 }
 
-function buildAnkiBrowseUrl(deckName: string, date: string): string {
-  const today = new Date().toISOString().slice(0, 10);
-  const todayOrdinal = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86_400_000);
+function buildAnkiBrowseUrl(deckName: string, date: string, todayDate: string): string {
+  const todayOrdinal = Math.floor(Date.parse(`${todayDate}T00:00:00Z`) / 86_400_000);
   const requestedOrdinal = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
   const offset = requestedOrdinal - todayOrdinal;
   const query = offset <= 0
@@ -45,13 +44,13 @@ function buildAnkiBrowseUrl(deckName: string, date: string): string {
   return `anki://x-callback-url/browse?query=${encodeURIComponent(query)}`;
 }
 
-function emptyReminder(date: string, deckName: string, error: string | null = null): ReviewReminder & { error?: string | null } {
+function emptyReminder(date: string, deckName: string, todayDate: string, error: string | null = null): ReviewReminder & { error?: string | null } {
   return {
     date,
     dueCount: 0,
     topics: [],
     dueCards: [],
-    openInAnkiUrl: buildAnkiBrowseUrl(deckName, date),
+    openInAnkiUrl: buildAnkiBrowseUrl(deckName, date, todayDate),
     generatedAt: nowIso(),
     ...(error ? { error } : {})
   };
@@ -96,13 +95,15 @@ export class RecallApp {
       throw new Error("Anki adapter is not configured.");
     }
 
-    const dueCards = await this.ankiSyncAdapter.listDueCards(date, limit);
+    const allDueCards = await this.ankiSyncAdapter.listDueCards(date);
+    const dueCards = typeof limit === "number" ? allDueCards.slice(0, limit) : allDueCards;
+    const todayDate = this.ankiSyncAdapter.getTodayDate();
     return {
       date,
-      dueCount: dueCards.length,
-      topics: topicsFromDueCards(dueCards),
+      dueCount: allDueCards.length,
+      topics: topicsFromDueCards(allDueCards),
       dueCards,
-      openInAnkiUrl: buildAnkiBrowseUrl(this.ankiSyncAdapter.getDeckName(), date),
+      openInAnkiUrl: buildAnkiBrowseUrl(this.ankiSyncAdapter.getDeckName(), date, todayDate),
       generatedAt: nowIso()
     };
   }
@@ -116,6 +117,7 @@ export class RecallApp {
       reminder = emptyReminder(
         date,
         this.ankiSyncAdapter?.getDeckName() ?? "Codex Recall",
+        this.ankiSyncAdapter?.getTodayDate() ?? date,
         error instanceof Error ? error.message : String(error)
       );
     }
