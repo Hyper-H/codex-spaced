@@ -139,6 +139,19 @@ function printJson(payload: unknown): void {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 }
 
+function assertSuccessfulAnkiSync(
+  report: { status: string; items: Array<Record<string, unknown>> },
+  command: string
+): void {
+  if (report.status !== "failed") {
+    return;
+  }
+
+  const firstFailed = report.items.find((item) => typeof item.error === "string" && item.error.length > 0);
+  const firstMessage = typeof firstFailed?.error === "string" ? firstFailed.error : "Anki sync failed.";
+  throw new Error(`${command} failed: ${firstMessage} (${report.items.length} item(s) failed).`);
+}
+
 function withDebug<T>(
   payload: T,
   enabled: boolean,
@@ -352,6 +365,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "anki sync") {
       stage = "anki sync";
       const report = await app.ankiSync(date, booleanFlag(parsed.flags, "dry-run"));
+      assertSuccessfulAnkiSync(report, "anki sync");
       return withDebug({
         status: report.status,
         items: report.items.map((item) => ({
@@ -421,6 +435,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
+      if (result.ankiSync) {
+        assertSuccessfulAnkiSync(result.ankiSync, "run daily");
+      }
       return withDebug({
         ...serializeDailyRun(result),
         anki_sync: result.ankiSync
