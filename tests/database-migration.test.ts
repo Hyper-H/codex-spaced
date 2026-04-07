@@ -416,3 +416,144 @@ test("openDatabase keeps authoritative card content when merging duplicates", as
     await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test("openDatabase preserves card-level Anki mapping and retry metadata when merging duplicates", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-anki-merge-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        anki_note_id TEXT,
+        anki_card_ids_json TEXT NOT NULL DEFAULT '[]',
+        anki_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+        anki_mutation_date TEXT,
+        anki_retry_count INTEGER NOT NULL DEFAULT 0,
+        anki_last_attempt_at TEXT,
+        anki_last_success_at TEXT,
+        anki_last_error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+        anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error,
+        created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "card_old",
+      "Why use SQLite?",
+      "Old",
+      '["old"]',
+      '["sqlite"]',
+      "t1",
+      "2026-04-03",
+      0,
+      null,
+      "2026-04-04",
+      "good",
+      "active",
+      null,
+      "[]",
+      "not_synced",
+      null,
+      0,
+      null,
+      null,
+      null,
+      "2026-04-03T00:00:00.000Z"
+    );
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, anki_note_id, anki_card_ids_json, anki_sync_status,
+        anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error,
+        created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "card_dup",
+      "Why use SQLite?",
+      "New",
+      '["new"]',
+      '["sqlite","storage"]',
+      "t2",
+      "2026-04-05",
+      1,
+      "2026-04-06",
+      "2026-04-08",
+      "good",
+      "active",
+      "999",
+      '["3001","3002"]',
+      "success",
+      "2026-04-05",
+      2,
+      "2026-04-05T00:00:00.000Z",
+      "2026-04-05T01:00:00.000Z",
+      "boom",
+      "2026-04-05T00:00:00.000Z"
+    );
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const row = migrated.prepare(`
+        SELECT card_id, anki_note_id, anki_card_ids_json, anki_sync_status, anki_retry_count, anki_last_success_at
+        FROM cards
+      `).get() as Record<string, unknown>;
+
+      assert.equal(String(row.card_id), stableCardId("Why use SQLite?"));
+      assert.equal(String(row.anki_note_id), "999");
+      assert.equal(String(row.anki_card_ids_json), '["3001","3002"]');
+      assert.equal(String(row.anki_sync_status), "success");
+      assert.equal(Number(row.anki_retry_count), 2);
+      assert.equal(String(row.anki_last_success_at), "2026-04-05T01:00:00.000Z");
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

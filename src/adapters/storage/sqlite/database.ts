@@ -131,7 +131,8 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
 function backfillCanonicalKeys(database: DatabaseSync): void {
   const rows = database.prepare(`
-    SELECT card_id, question, answer, key_points_json, tags_json, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids
+    SELECT card_id, question, answer, key_points_json, tags_json, created_at, first_learned_at, review_stage, last_reviewed_at, next_review_at, difficulty, status, source_thread_id, source_thread_ids,
+           anki_note_id, anki_card_ids_json, anki_sync_status, anki_mutation_date, anki_retry_count, anki_last_attempt_at, anki_last_success_at, anki_last_error
     FROM cards
     ORDER BY created_at ASC, card_id ASC
   `).all().sort((left, right) => {
@@ -149,7 +150,8 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
   const updateCanonical = database.prepare(`UPDATE cards SET canonical_key = ? WHERE card_id = ?`);
   const updateMergedCard = database.prepare(`
     UPDATE cards
-    SET canonical_key = ?, answer = ?, key_points_json = ?, tags_json = ?, source_thread_id = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?
+    SET canonical_key = ?, answer = ?, key_points_json = ?, tags_json = ?, source_thread_id = ?, source_thread_ids = ?, first_learned_at = ?, review_stage = ?, last_reviewed_at = ?, next_review_at = ?, difficulty = ?, status = ?,
+        anki_note_id = ?, anki_card_ids_json = ?, anki_sync_status = ?, anki_mutation_date = ?, anki_retry_count = ?, anki_last_attempt_at = ?, anki_last_success_at = ?, anki_last_error = ?
     WHERE card_id = ?
   `);
   const remove = database.prepare(`DELETE FROM cards WHERE card_id = ?`);
@@ -225,6 +227,43 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         String(survivor.first_learned_at) <= String(row.first_learned_at)
           ? String(survivor.source_thread_id)
           : String(row.source_thread_id);
+      const survivorSuccessAt = survivor.anki_last_success_at ? String(survivor.anki_last_success_at) : null;
+      const duplicateSuccessAt = row.anki_last_success_at ? String(row.anki_last_success_at) : null;
+      const hasSurvivorMapping = Boolean(survivor.anki_note_id);
+      const hasDuplicateMapping = Boolean(row.anki_note_id);
+      const mappingSource =
+        hasSurvivorMapping && hasDuplicateMapping
+          ? ((duplicateSuccessAt ?? "") > (survivorSuccessAt ?? "") ? row : survivor)
+          : hasDuplicateMapping
+            ? row
+            : survivor;
+      const mergedAnkiStatus = (() => {
+        const statuses = [String(survivor.anki_sync_status ?? "not_synced"), String(row.anki_sync_status ?? "not_synced")];
+        if (statuses.includes("failed")) return "failed";
+        if (statuses.includes("pending")) return "pending";
+        if (statuses.includes("success")) return "success";
+        if (statuses.includes("deferred")) return "deferred";
+        return "not_synced";
+      })();
+      const mergedAnkiMutationDate = [survivor.anki_mutation_date, row.anki_mutation_date]
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .sort()
+        .at(-1) ?? null;
+      const mergedAnkiLastAttemptAt = [survivor.anki_last_attempt_at, row.anki_last_attempt_at]
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .sort()
+        .at(-1) ?? null;
+      const mergedAnkiLastSuccessAt = [survivorSuccessAt, duplicateSuccessAt]
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .sort()
+        .at(-1) ?? null;
+      const mergedAnkiLastError =
+        mergedAnkiStatus === "failed"
+          ? ([survivor.anki_last_error, row.anki_last_error]
+              .filter((value): value is string => typeof value === "string" && value.length > 0)
+              .at(-1) ?? null)
+          : null;
+      const mergedAnkiRetryCount = Number(survivor.anki_retry_count ?? 0) + Number(row.anki_retry_count ?? 0);
 
       updateMergedCard.run(
         canonicalKey,
@@ -239,6 +278,14 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         mergedNextReviewAt,
         String(authoritative.difficulty ?? "good"),
         mergedStatus,
+        mappingSource.anki_note_id ? String(mappingSource.anki_note_id) : null,
+        String(mappingSource.anki_card_ids_json ?? "[]"),
+        mergedAnkiStatus,
+        mergedAnkiMutationDate,
+        mergedAnkiRetryCount,
+        mergedAnkiLastAttemptAt,
+        mergedAnkiLastSuccessAt,
+        mergedAnkiLastError,
         survivorId
       );
       seen.set(canonicalKey, {
@@ -253,7 +300,15 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
         last_reviewed_at: authoritative.last_reviewed_at ? String(authoritative.last_reviewed_at) : null,
         next_review_at: mergedNextReviewAt,
         difficulty: String(authoritative.difficulty ?? "good"),
-        status: mergedStatus
+        status: mergedStatus,
+        anki_note_id: mappingSource.anki_note_id ? String(mappingSource.anki_note_id) : null,
+        anki_card_ids_json: String(mappingSource.anki_card_ids_json ?? "[]"),
+        anki_sync_status: mergedAnkiStatus,
+        anki_mutation_date: mergedAnkiMutationDate,
+        anki_retry_count: mergedAnkiRetryCount,
+        anki_last_attempt_at: mergedAnkiLastAttemptAt,
+        anki_last_success_at: mergedAnkiLastSuccessAt,
+        anki_last_error: mergedAnkiLastError
       });
       moveReviewHistory.run(survivorId, originalCardId);
 
