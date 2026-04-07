@@ -650,3 +650,110 @@ test("openDatabase preserves deferred sync_state status when merging duplicates"
     await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test("openDatabase keeps extra published duplicate remote ids as tombstones for later archive", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-duplicate-remoteids-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        mutation_date TEXT,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_a", "Why use SQLite?", "Old", "[]", "[]", "t1", "2026-04-03", 0, null, "2026-04-04", "good", "active", "2026-04-03T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_b", "Why use SQLite?", "New", "[]", "[]", "t2", "2026-04-05", 0, null, "2026-04-06", "good", "active", "2026-04-05T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES ('card', ?, 'success', 'page-a', '2026-04-03', 0, 0, NULL, '2026-04-03T01:00:00.000Z', NULL, '2026-04-03T01:00:00.000Z')
+    `).run("card_a");
+    legacy.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES ('card', ?, 'success', 'page-b', '2026-04-05', 0, 0, NULL, '2026-04-05T01:00:00.000Z', NULL, '2026-04-05T01:00:00.000Z')
+    `).run("card_b");
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const rows = migrated.prepare(`
+        SELECT entity_id, status, remote_id, deleted, mutation_date
+        FROM sync_state
+        WHERE entity_type = 'card'
+        ORDER BY entity_id ASC
+      `).all();
+
+      assert.equal(rows.length, 2);
+      assert.equal(String(rows[0]?.entity_id), stableCardId("Why use SQLite?"));
+      assert.equal(String(rows[0]?.remote_id), "page-b");
+      assert.equal(String(rows[0]?.status), "success");
+
+      assert.equal(String(rows[1]?.entity_id), "card_b");
+      assert.equal(String(rows[1]?.remote_id), "page-a");
+      assert.equal(String(rows[1]?.status), "deferred");
+      assert.equal(Number(rows[1]?.deleted), 1);
+      assert.equal(String(rows[1]?.mutation_date), "2026-04-03");
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

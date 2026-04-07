@@ -749,6 +749,46 @@ test("deferred deleted tombstones are archived on later sync", async () => {
   }
 });
 
+test("deleted tombstones are still archived on later requested dates", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-later-delete-archive-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const adapter = new SuccessfulSyncAdapter();
+  const app = new RecallApp(new JsonThreadSource(join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json")), repo, new MemoryWriter(), adapter);
+
+  try {
+    repo.saveCards([
+      {
+        cardId: "card_delete_later",
+        canonicalKey: "delete later",
+        question: "Delete later?",
+        answer: "Yes.",
+        keyPoints: [],
+        tags: [],
+        sourceThreadId: "t-delete-later",
+        sourceThreadIds: ["t-delete-later"],
+        firstLearnedAt: "2026-04-03",
+        reviewStage: 0,
+        lastReviewedAt: null,
+        nextReviewAt: "2026-04-04",
+        difficulty: "good",
+        status: "active"
+      }
+    ]);
+    repo.markSyncSuccess("card", "card_delete_later", "page-delete-later");
+    repo.markSyncDeferred("card", "card_delete_later", "2026-04-03", true);
+
+    const report = await app.sync("2026-04-05", false);
+    assert.equal(report.status, "success");
+    assert.equal(adapter.archived.includes("page-delete-later"), true);
+    assert.equal(repo.getSyncState("card", "card_delete_later"), null);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("partial card updates do not queue sync when queueSync is false", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-no-sync-queue-"));
   const dbPath = join(workspace, "cache", "test.db");

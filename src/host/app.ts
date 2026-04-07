@@ -278,13 +278,7 @@ export class RecallApp {
     assertValidDate(date);
     const summary = this.repo.getDailySummary(date);
     const cards = summary ? this.repo.listCardsTouchedOnDate(date) : [];
-    const deletedItems = this.repo.listSyncCandidates(date).filter((item) => {
-      if (!item.deleted) {
-        return false;
-      }
-      const state = this.repo.getSyncState(item.entityType, item.entityId);
-      return state?.mutationDate === date;
-    });
+    const deletedItems = this.repo.listSyncCandidates(date).filter((item) => item.deleted);
     const items: NotionSyncReport["items"] = [
       ...deletedItems,
       ...(summary

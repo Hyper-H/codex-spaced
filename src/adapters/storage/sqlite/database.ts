@@ -315,6 +315,15 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
       const survivorSync = getSyncState.get(survivorId) as Record<string, unknown> | undefined;
       const duplicateSync = getSyncState.get(originalCardId) as Record<string, unknown> | undefined;
       if (duplicateSync) {
+        const survivorRemoteId = typeof survivorSync?.remote_id === "string" ? survivorSync.remote_id : null;
+        const duplicateRemoteId = typeof duplicateSync.remote_id === "string" ? duplicateSync.remote_id : null;
+        const survivorLastSuccessAt = typeof survivorSync?.last_success_at === "string" ? survivorSync.last_success_at : "";
+        const duplicateLastSuccessAt = typeof duplicateSync.last_success_at === "string" ? duplicateSync.last_success_at : "";
+        const keepDuplicateRemote =
+          Boolean(survivorRemoteId) &&
+          Boolean(duplicateRemoteId) &&
+          survivorRemoteId !== duplicateRemoteId &&
+          duplicateLastSuccessAt > survivorLastSuccessAt;
         const mergedStatus =
           duplicateSync.status === "failed" || survivorSync?.status === "failed"
             ? "failed"
@@ -324,11 +333,11 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
                 ? "deferred"
                 : "success";
         const mergedRemoteId =
-          typeof survivorSync?.remote_id === "string"
-            ? survivorSync.remote_id
-            : typeof duplicateSync.remote_id === "string"
-              ? duplicateSync.remote_id
-              : null;
+          keepDuplicateRemote
+            ? duplicateRemoteId
+            : survivorRemoteId
+              ? survivorRemoteId
+              : duplicateRemoteId;
         const mergedMutationDate =
           typeof survivorSync?.mutation_date === "string"
             ? survivorSync.mutation_date
@@ -375,6 +384,27 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
           mergedLastError,
           mergedUpdatedAt
         );
+        if (
+          survivorRemoteId &&
+          duplicateRemoteId &&
+          survivorRemoteId !== duplicateRemoteId
+        ) {
+          const orphanRemoteId = keepDuplicateRemote ? survivorRemoteId : duplicateRemoteId;
+          const orphanSync = keepDuplicateRemote ? survivorSync! : duplicateSync;
+          upsertSyncState.run(
+            originalCardId,
+            "deferred",
+            orphanRemoteId,
+            typeof orphanSync.mutation_date === "string" ? orphanSync.mutation_date : null,
+            1,
+            Number(orphanSync.retry_count ?? 0),
+            typeof orphanSync.last_attempt_at === "string" ? orphanSync.last_attempt_at : null,
+            typeof orphanSync.last_success_at === "string" ? orphanSync.last_success_at : null,
+            typeof orphanSync.last_error === "string" ? orphanSync.last_error : null,
+            typeof orphanSync.updated_at === "string" ? orphanSync.updated_at : new Date().toISOString()
+          );
+          continue;
+        }
         deleteSyncState.run(originalCardId);
       }
 
