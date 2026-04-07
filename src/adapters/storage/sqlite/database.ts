@@ -320,7 +320,9 @@ function backfillCanonicalKeys(database: DatabaseSync): void {
             ? "failed"
             : duplicateSync.status === "pending" || survivorSync?.status === "pending"
               ? "pending"
-              : "success";
+              : duplicateSync.status === "deferred" || survivorSync?.status === "deferred"
+                ? "deferred"
+                : "success";
         const mergedRemoteId =
           typeof survivorSync?.remote_id === "string"
             ? survivorSync.remote_id

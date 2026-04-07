@@ -557,3 +557,96 @@ test("openDatabase preserves card-level Anki mapping and retry metadata when mer
     await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test("openDatabase preserves deferred sync_state status when merging duplicates", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-db-deferred-syncstate-"));
+  const dbPath = join(workspace, "migration.db");
+
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE cards (
+        card_id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        key_points_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_thread_id TEXT NOT NULL,
+        first_learned_at TEXT NOT NULL,
+        review_stage INTEGER NOT NULL,
+        last_reviewed_at TEXT,
+        next_review_at TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE review_history (
+        review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        reviewed_on TEXT NOT NULL,
+        previous_stage INTEGER NOT NULL,
+        next_stage INTEGER NOT NULL,
+        grade TEXT NOT NULL,
+        previous_next_review_at TEXT NOT NULL,
+        next_review_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE sync_state (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        remote_id TEXT,
+        mutation_date TEXT,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        last_success_at TEXT,
+        last_error TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      );
+    `);
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_old", "Why use SQLite?", "Old", "[]", "[]", "t1", "2026-04-03", 0, null, "2026-04-04", "good", "active", "2026-04-03T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO cards (
+        card_id, question, answer, key_points_json, tags_json, source_thread_id,
+        first_learned_at, review_stage, last_reviewed_at, next_review_at,
+        difficulty, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("card_dup", "Why use SQLite?", "New", "[]", "[]", "t2", "2026-04-05", 0, null, "2026-04-06", "good", "active", "2026-04-05T00:00:00.000Z");
+    legacy.prepare(`
+      INSERT INTO sync_state (
+        entity_type, entity_id, status, remote_id, mutation_date, deleted, retry_count,
+        last_attempt_at, last_success_at, last_error, updated_at
+      )
+      VALUES ('card', ?, 'deferred', 'page-123', '2026-04-05', 0, 0, NULL, '2026-04-04T00:00:00.000Z', NULL, '2026-04-05T00:00:00.000Z')
+    `).run("card_dup");
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    try {
+      const row = migrated.prepare(`
+        SELECT entity_id, status, remote_id, mutation_date
+        FROM sync_state
+        WHERE entity_type = 'card'
+      `).get() as Record<string, unknown>;
+
+      assert.equal(String(row.entity_id), stableCardId("Why use SQLite?"));
+      assert.equal(String(row.status), "deferred");
+      assert.equal(String(row.remote_id), "page-123");
+      assert.equal(String(row.mutation_date), "2026-04-05");
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
