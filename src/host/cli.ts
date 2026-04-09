@@ -487,7 +487,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "dashboard";
       const loadDashboard = async (selectedDates: string[] = []) => {
         const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
-        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
+        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null && !repo.hasLearningData()) {
           dashboard.onboarding = await buildLocalSessionOnboardingData(
             paths,
             repo,

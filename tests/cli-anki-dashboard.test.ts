@@ -155,6 +155,12 @@ test("dashboard today CLI writes a snapshot html file", async () => {
         status: "active"
       }
     ], false, "2026-04-07");
+    repo.setLocalSessionBaseline({
+      mode: "history_import",
+      effectiveFrom: "2026-04-07",
+      cutoffCreatedAt: null,
+      setAt: "2026-04-07T00:00:00.000Z"
+    });
 
     globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
     const result = await executeCli(
@@ -238,6 +244,12 @@ test("dashboard today degrades gracefully when Anki is unavailable", async () =>
       reviewSuggestions: ["Review OAuth state validation"],
       threadsCount: 2,
       generatedAt: "2026-04-07T00:00:00.000Z"
+    });
+    repo.setLocalSessionBaseline({
+      mode: "history_import",
+      effectiveFrom: "2026-04-07",
+      cutoffCreatedAt: null,
+      setAt: "2026-04-07T00:00:00.000Z"
     });
 
     const result = await executeCli(

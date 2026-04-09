@@ -1,11 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync } from "node:fs";
-import { writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { localCalendarDate } from "../src/core/time.js";
 import { executeCli } from "../src/host/cli.js";
 import { CliExecutionError, serializeCliError } from "../src/host/errors.js";
+
+function line(payload: unknown): string {
+  return `${JSON.stringify(payload)}\n`;
+}
+
+async function writeStableLocalSession(root: string, date: string, name: string, contents: string) {
+  const dirPath = join(root, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+  await mkdir(dirPath, { recursive: true });
+  const filePath = join(dirPath, name);
+  await writeFile(filePath, contents, "utf8");
+  const stableTime = new Date(Date.now() - 180_000);
+  await utimes(filePath, stableTime, stableTime);
+  return filePath;
+}
 
 test("executeCli rejects missing or invalid dates", async () => {
   await assert.rejects(() => executeCli(["collect"]), /Missing required flag --date/);
@@ -181,10 +196,24 @@ test("executeCli rejects empty required thread strings", async () => {
 test("executeCli emits structured debug diagnostics", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-"));
   const dbPath = join(workspace, "test.db");
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = localCalendarDate();
 
   try {
+    await writeStableLocalSession(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "How should I validate OAuth callback state?" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Validate the state value inside the callback route.\nLearned:\n- OAuth callback state validation protects the authorization flow.\nReview:\nQ: Why validate OAuth state?\nA: It prevents CSRF and flow confusion.\nTags: oauth, security" }] } })
+      ].join("")
+    );
+
     const result = await executeCli(
-      ["collect", "--date", "2026-04-03", "--dry-run", "--db", dbPath, "--debug"],
+      ["collect", "--date", date, "--dry-run", "--db", dbPath, "--debug", "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       process.env
     ) as {
       result: unknown[];
@@ -192,7 +221,7 @@ test("executeCli emits structured debug diagnostics", async () => {
     };
 
     assert.equal(result.debug.command, "collect");
-    assert.equal(result.debug.threads_collected, 3);
+    assert.equal(result.debug.threads_collected, 1);
     assert.match(result.debug.db_path, /test\.db$/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -517,21 +546,25 @@ test("collect dry-run uses repository-aware batching on a warm database", async 
 });
 
 test("early validation failures still emit structured debug context", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-validation-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
   await assert.rejects(
     async () => {
       try {
-        await executeCli(["collect", "--date", "2026-04-03", "--limit", "nope", "--debug"], process.env);
+        await executeCli(["collect", "--date", "2026-04-03", "--limit", "nope", "--debug", "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot], process.env);
       } catch (error) {
-        const diagnostic = serializeCliError(error, ["collect", "--date", "2026-04-03", "--limit", "nope", "--debug"]);
+        const diagnostic = serializeCliError(error, ["collect", "--date", "2026-04-03", "--limit", "nope", "--debug", "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot]);
         assert.equal(diagnostic.debug.command, "collect");
         assert.equal(diagnostic.debug.stage, "validation");
         assert.equal(diagnostic.debug.date, "2026-04-03");
-        assert.match(String(diagnostic.debug.input_path ?? ""), /codex-export-2026-04-03\.json$/);
+        assert.match(String(diagnostic.debug.input_path ?? ""), /sessions$/);
         throw error;
       }
     },
     (error) => error instanceof CliExecutionError
   );
+  await rm(workspace, { recursive: true, force: true });
 });
 
 test("executeCli rejects unexpected positional tokens", async () => {

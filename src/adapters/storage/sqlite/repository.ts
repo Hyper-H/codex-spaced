@@ -28,6 +28,23 @@ function comparableSummary(summary: DailySummary) {
 export class SqliteRepository implements RecallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
+  hasLearningData(): boolean {
+    const threadRow = this.db.prepare(`SELECT 1 AS present FROM threads LIMIT 1`).get() as Record<string, unknown> | undefined;
+    if (threadRow) {
+      return true;
+    }
+    const extractionRow = this.db.prepare(`SELECT 1 AS present FROM learning_extractions LIMIT 1`).get() as Record<string, unknown> | undefined;
+    if (extractionRow) {
+      return true;
+    }
+    const summaryRow = this.db.prepare(`SELECT 1 AS present FROM daily_summaries LIMIT 1`).get() as Record<string, unknown> | undefined;
+    if (summaryRow) {
+      return true;
+    }
+    const cardRow = this.db.prepare(`SELECT 1 AS present FROM cards LIMIT 1`).get() as Record<string, unknown> | undefined;
+    return Boolean(cardRow);
+  }
+
   upsertThreads(threads: Thread[]): number {
     const statement = this.db.prepare(`
       INSERT INTO threads (thread_id, title, created_at, date, source, messages_json, collected_at)
