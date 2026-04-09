@@ -1,6 +1,7 @@
 import { LocalSessionThreadRecord, ThreadSource, ThreadSourceWithRecords } from "../../core/contracts.js";
 import { LocalSessionBaseline, LocalSessionImportState, Thread, assertValidDate } from "../../core/domain.js";
 import { DiscoveryOptions, discoverSessionFilesByDate } from "./session-discovery.js";
+import { isStableSessionFile } from "./file-stability.js";
 import { normalizeSessionThread } from "./session-normalizer.js";
 import { readSessionFile } from "./session-reader.js";
 
@@ -41,7 +42,10 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const files = await discoverSessionFilesByDate(
       roots,
       date,
-      this.options
+      {
+        ...this.options,
+        includeUnstable: true
+      }
     );
     const knownStatesByPath = this.options.loadKnownStatesByDate
       ? new Map(this.options.loadKnownStatesByDate(date).map((state) => [state.sessionPath, state]))
@@ -51,13 +55,31 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       : this.options.cachedThreadsById;
     const selectedFiles = typeof limit === "number" ? files.slice(0, limit) : files;
     const records = await Promise.all(selectedFiles.map(async (file) => {
+      const stable = isStableSessionFile(file.stats, this.options);
       const knownState = knownStatesByPath?.get(file.sessionPath);
+      const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;
+      if (!stable) {
+        if (!knownState || !cachedThread) {
+          return null;
+        }
+        if (!this.shouldIncludeThread(cachedThread)) {
+          return null;
+        }
+        return {
+          thread: cachedThread,
+          sessionId: knownState.sessionId,
+          rootKind: knownState.rootKind,
+          sessionPath: knownState.sessionPath,
+          fileSize: knownState.fileSize,
+          fileMtimeMs: knownState.fileMtimeMs,
+          contentHash: knownState.contentHash
+        } satisfies LocalSessionThreadRecord;
+      }
       if (
         knownState &&
         knownState.fileSize === file.stats.size &&
         knownState.fileMtimeMs === file.stats.mtimeMs
       ) {
-        const cachedThread = cachedThreadsById?.get(knownState.threadId);
         if (cachedThread) {
           if (!this.shouldIncludeThread(cachedThread)) {
             return null;

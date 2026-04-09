@@ -11,6 +11,7 @@ import {
 } from "../core/domain.js";
 import { ArtifactWriter, LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
 import { previewDailyPipeline, runDailyPipeline } from "../core/pipeline.js";
+import { discoverSessionFilesByDate } from "../adapters/codex-local-source/session-discovery.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { createHistoryImportBaseline, createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
 import { RuntimePaths } from "./runtime.js";
@@ -152,12 +153,47 @@ function listDateDirectories(rootPath: string): string[] {
   return [...results].sort().reverse();
 }
 
-function mergeAvailableDates(paths: RuntimePaths, maxDays = Number.POSITIVE_INFINITY): string[] {
-  const dates = [...new Set([
+async function listImportableDates(paths: RuntimePaths, maxDays = Number.POSITIVE_INFINITY): Promise<{
+  dates: string[];
+  sessionsDetected: boolean;
+  archivedSessionsDetected: boolean;
+}> {
+  const candidateDates = [...new Set([
     ...listDateDirectories(paths.sessionsRoot),
     ...listDateDirectories(paths.archivedSessionsRoot)
   ])].sort().reverse();
-  return Number.isFinite(maxDays) ? dates.slice(0, maxDays) : dates;
+  const acceptedDates: string[] = [];
+  let sessionsDetected = false;
+  let archivedSessionsDetected = false;
+
+  for (const date of candidateDates) {
+    const files = await discoverSessionFilesByDate(
+      {
+        sessions: paths.sessionsRoot,
+        archived_sessions: paths.archivedSessionsRoot
+      },
+      date
+    );
+    if (files.length === 0) {
+      continue;
+    }
+    if (files.some((file) => file.rootKind === "sessions")) {
+      sessionsDetected = true;
+    }
+    if (files.some((file) => file.rootKind === "archived_sessions")) {
+      archivedSessionsDetected = true;
+    }
+    acceptedDates.push(date);
+    if (Number.isFinite(maxDays) && acceptedDates.length >= maxDays) {
+      break;
+    }
+  }
+
+  return {
+    dates: acceptedDates,
+    sessionsDetected,
+    archivedSessionsDetected
+  };
 }
 
 export async function buildLocalSessionOnboardingData(
@@ -167,14 +203,16 @@ export async function buildLocalSessionOnboardingData(
   historyWindowDays = Number.POSITIVE_INFINITY,
   selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
-  const availableDates = mergeAvailableDates(paths, historyWindowDays);
+  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, historyWindowDays);
   const historyDays: LocalSessionEstimateDay[] = [];
 
   if (availableDates.length > 0) {
     const source = createLocalSessionSource(paths, null, true);
     for (const date of [...availableDates].sort()) {
       const preview = await previewDailyPipeline(source, { date });
-      historyDays.push(toEstimateDay(date, preview));
+      if (preview.threads.length > 0) {
+        historyDays.push(toEstimateDay(date, preview));
+      }
     }
     historyDays.sort((left, right) => right.date.localeCompare(left.date));
   }
@@ -187,8 +225,8 @@ export async function buildLocalSessionOnboardingData(
   return {
     mode: "local_session_onboarding",
     baseline: repo.getLocalSessionBaseline(),
-    sessionsDetected: existsSync(paths.sessionsRoot),
-    archivedSessionsDetected: existsSync(paths.archivedSessionsRoot),
+    sessionsDetected,
+    archivedSessionsDetected,
     ankiAvailable,
     historyDays,
     selectedDates: uniqueSelectedDates,

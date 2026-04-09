@@ -161,6 +161,39 @@ test("dashboard today renders onboarding when local-session baseline is not init
   }
 });
 
+test("dashboard onboarding omits days that only have unstable local sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+    const filePath = join(dirPath, "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl");
+    await writeFile(
+      filePath,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "unstable session" } })
+      ].join(""),
+      "utf8"
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<unknown>; sessions_detected: boolean } | null };
+
+    assert.equal(result.onboarding?.sessions_detected, false);
+    assert.equal(result.onboarding?.history_days.length, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("refresh today respects the stored same-day start-from-now cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -195,6 +228,50 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
     ) as { threads_collected: number };
 
     assert.equal(result.threads_collected, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("unstable local sessions do not cause previously imported threads to disappear", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-preserve-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+
+  try {
+    const filePath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "How do I wire onboarding?" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Add the onboarding screen.\nLearned:\n- Stable sources should be preserved while a file is still being edited.\nReview:\nQ: Why should an unstable file keep its last imported state?\nA: Because instability means the file is active, not deleted.\nTags: onboarding, stability" }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    await utimes(filePath, new Date(), new Date());
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(result.threads_collected, 0);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
