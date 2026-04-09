@@ -1,4 +1,4 @@
-import { Card, DailySummary, assertValidDate } from "../core/domain.js";
+import { Card, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
 import {
   serializeCard,
@@ -241,8 +241,8 @@ function createPreviewSource(
       : {
           mode: "start_from_now",
           effectiveFrom: localCalendarDate(),
-          cutoffCreatedAt: `${localCalendarDate()}T00:00:00.000Z`,
-          setAt: `${localCalendarDate()}T00:00:00.000Z`
+          cutoffCreatedAt: nowIso(),
+          setAt: nowIso()
         },
     allowHistory: options.allowHistory === true
   });
@@ -531,11 +531,12 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             }
           },
           refreshToday: async () => {
+            const refreshDate = localCalendarDate();
             const baselineRuntime = createRuntime(paths, env, {
               persistBaselineIfMissing: false
             });
             try {
-              ensureLocalSessionBaseline(baselineRuntime.repo, date);
+              ensureLocalSessionBaseline(baselineRuntime.repo, refreshDate);
             } finally {
               baselineRuntime.close();
             }
@@ -544,7 +545,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             });
             try {
               const result = await actionRuntime.app.runDaily({
-                date,
+                date: refreshDate,
                 dryRun: false,
                 force: true,
                 debug: false
@@ -640,7 +641,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "import local") {
       stage = "import local";
       const result = await app.runDaily(pipelineOptions);
-      updateHistoryImportBaseline(repo, date);
+      if (!result.partialRefresh) {
+        updateHistoryImportBaseline(repo, date);
+      }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "import local");
       }
@@ -673,11 +676,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "import history") {
       stage = "import history";
       const days = [];
+      let hasPartialRefresh = false;
       for (const historyDate of enumerateDates(from!, to!)) {
         const result = await app.runDaily({
           ...pipelineOptions,
           date: historyDate
         });
+        hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
         if (result.ankiSync) {
           assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
         }
@@ -687,7 +692,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           anki_sync_status: result.ankiSync?.status ?? null
         });
       }
-      updateHistoryImportBaseline(repo, from!);
+      if (!hasPartialRefresh) {
+        updateHistoryImportBaseline(repo, from!);
+      }
       return withDebug({
         from: from,
         to,
@@ -698,7 +705,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         import_to: to!,
         imported_days: days.length,
         imported_threads: days.reduce((total, day) => total + Number(day.threads_collected ?? 0), 0),
-        imported_cards: days.reduce((total, day) => total + Number(day.cards_generated ?? 0), 0)
+        imported_cards: days.reduce((total, day) => total + Number(day.cards_generated ?? 0), 0),
+        partial_refresh: hasPartialRefresh
       });
     }
 

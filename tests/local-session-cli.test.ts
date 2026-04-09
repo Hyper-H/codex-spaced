@@ -153,9 +153,9 @@ test("dashboard today renders onboarding when local-session baseline is not init
     const html = await readFile(result.snapshot_path, "utf8");
     assert.match(html, /Codex Recall Setup/);
     assert.match(html, /Import local Codex sessions/i);
-    assert.match(html, /Start from now/);
-    assert.match(html, /Import selected history/);
-    assert.match(html, /Recent 7 days/);
+    assert.match(html, /import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run/);
+    assert.match(html, /refresh today/);
+    assert.doesNotMatch(html, /action="\/actions\//);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -269,6 +269,97 @@ test("unstable local sessions do not cause previously imported threads to disapp
       const repo = new SqliteRepository(db);
       assert.equal(result.threads_collected, 0);
       assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import local does not advance the baseline when the day is only partially refreshed", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-import-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+
+  try {
+    for (const suffix of ["a", "b"]) {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-2026-04-08T09-00-0${suffix === "a" ? "0" : "1"}-019cecd5-ae16-7113-98d3-add9f999a47${suffix}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${suffix}` } }),
+          line({ type: "event_msg", timestamp: `2026-04-08T09:00:0${suffix === "a" ? "0" : "1"}.000Z`, payload: { type: "user_message", message: `session ${suffix}` } })
+        ].join("")
+      );
+    }
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { partial_refresh: boolean };
+
+    assert.equal(result.partial_refresh, true);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import history does not advance the baseline when any selected day is partial", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-partial-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-07",
+      "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-07T09:00:00.000Z", payload: { type: "user_message", message: "history 2026-04-07 a" } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-07",
+      "rollout-2026-04-07T09-00-01-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-07T09:00:01.000Z", payload: { type: "user_message", message: "history 2026-04-07 b" } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-08",
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47c.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47c" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "history 2026-04-08" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["import", "history", "--from", "2026-04-07", "--to", "2026-04-08", "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { days: Array<{ partial_refresh: boolean }> };
+
+    assert.equal(result.days.some((day) => day.partial_refresh === true), true);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
     } finally {
       db.close();
     }

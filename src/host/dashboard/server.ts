@@ -15,7 +15,7 @@ export interface TodayDashboardServerController {
 export async function writeTodayDashboardSnapshot(outputDir: string, data: TodayDashboardData): Promise<string> {
   const filePath = join(outputDir, "dashboard", `today-${data.date}.html`);
   await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(filePath, renderTodayDashboardPage(data), "utf8");
+  await writeFile(filePath, renderTodayDashboardPage(data, { interactiveOnboarding: false }), "utf8");
   return filePath;
 }
 

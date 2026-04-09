@@ -1,5 +1,9 @@
 import { TodayDashboardData } from "../../core/domain.js";
 
+interface DashboardRenderOptions {
+  interactiveOnboarding?: boolean;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -16,32 +20,42 @@ function renderList(items: string[]): string {
   return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
 }
 
-export function renderTodayDashboardPage(data: TodayDashboardData): string {
+export function renderTodayDashboardPage(data: TodayDashboardData, options: DashboardRenderOptions = {}): string {
+  const interactiveOnboarding = options.interactiveOnboarding !== false;
   if (data.onboarding) {
     const onboarding = data.onboarding;
     const selectedDates = new Set(onboarding.selectedDates);
     const daysMarkup = onboarding.historyDays.length === 0
       ? `<p class="empty">No stable history days are available yet.</p>`
-      : `<div class="toolbar">
-            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 7).map((day) => day.date).join(","))}" /><button type="submit">Recent 7 days</button></form>
-            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 30).map((day) => day.date).join(","))}" /><button type="submit">Recent 30 days</button></form>
-            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.map((day) => day.date).join(","))}" /><button type="submit">Select all</button></form>
-            <form method="GET" action="/"><button type="submit">Clear all</button></form>
-          </div>
-          <form method="GET" action="/" class="selection-form">
-          <div class="card-grid">${onboarding.historyDays.map((day) => `
-            <label class="card selectable">
-              <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
-              <p class="eyebrow">${escapeHtml(day.date)}</p>
-              <h3>${day.threadCount} thread(s)</h3>
-              <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
-              <p>Estimated cards: ${day.estimatedCards}</p>
-            </label>
-          `).join("")}</div>
-          <div class="toolbar" style="margin-top:16px;">
-            <button type="submit">Update preview</button>
-          </div>
-        </form>`;
+      : interactiveOnboarding
+        ? `<div class="toolbar">
+              <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 7).map((day) => day.date).join(","))}" /><button type="submit">Recent 7 days</button></form>
+              <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 30).map((day) => day.date).join(","))}" /><button type="submit">Recent 30 days</button></form>
+              <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.map((day) => day.date).join(","))}" /><button type="submit">Select all</button></form>
+              <form method="GET" action="/"><button type="submit">Clear all</button></form>
+            </div>
+            <form method="GET" action="/" class="selection-form">
+            <div class="card-grid">${onboarding.historyDays.map((day) => `
+              <label class="card selectable">
+                <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
+                <p class="eyebrow">${escapeHtml(day.date)}</p>
+                <h3>${day.threadCount} thread(s)</h3>
+                <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
+                <p>Estimated cards: ${day.estimatedCards}</p>
+              </label>
+            `).join("")}</div>
+            <div class="toolbar" style="margin-top:16px;">
+              <button type="submit">Update preview</button>
+            </div>
+          </form>`
+        : `<div class="card-grid">${onboarding.historyDays.map((day) => `
+              <article class="card">
+                <p class="eyebrow">${escapeHtml(day.date)}</p>
+                <h3>${day.threadCount} thread(s)</h3>
+                <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
+                <p>Estimated cards: ${day.estimatedCards}</p>
+              </article>
+            `).join("")}</div>`;
 
     const previewMarkup = onboarding.preview
       ? `<div class="stats">
@@ -131,23 +145,31 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
         <p>This workspace has not completed local-session setup yet.</p>
         <p class="muted">Detected sessions: ${onboarding.sessionsDetected ? "yes" : "no"} · archived: ${onboarding.archivedSessionsDetected ? "yes" : "no"} · Anki: ${onboarding.ankiAvailable ? "available" : "not detected"}</p>
         <p class="muted">Choose whether to start from now or import selected history days directly inside this dashboard.</p>
-        <div class="toolbar">
-          <form method="POST" action="/actions/start-from-now">
-            <button type="submit">Start from now</button>
-          </form>
-          <form method="POST" action="/actions/refresh-today">
-            <button type="submit">Refresh today</button>
-          </form>
-        </div>
+        ${interactiveOnboarding
+          ? `<div class="toolbar">
+               <form method="POST" action="/actions/start-from-now">
+                 <button type="submit">Start from now</button>
+               </form>
+               <form method="POST" action="/actions/refresh-today">
+                 <button type="submit">Refresh today</button>
+               </form>
+             </div>`
+          : `<div class="toolbar">
+               <code>npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run</code>
+               <code>npm run cli -- import local --date ${escapeHtml(onboarding.startFromNowDate)}</code>
+               <code>npm run cli -- refresh today</code>
+             </div>`}
       </section>
       <section class="panel">
         <h2>History Estimate</h2>
         ${previewMarkup}
         ${daysMarkup}
-        <form method="POST" action="/actions/import-history" class="toolbar" style="margin-top:18px;">
-          <input type="hidden" name="selected_dates" value="${selectedValue}" />
-          <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
-        </form>
+        ${interactiveOnboarding
+          ? `<form method="POST" action="/actions/import-history" class="toolbar" style="margin-top:18px;">
+               <input type="hidden" name="selected_dates" value="${selectedValue}" />
+               <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
+             </form>`
+          : `<p class="muted">Static snapshots are read-only. Open the interactive dashboard server to run setup actions.</p>`}
       </section>
     </main>
   </body>
