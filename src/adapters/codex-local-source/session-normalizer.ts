@@ -10,8 +10,13 @@ interface SessionEventEnvelope {
 interface SessionPayload {
   type?: unknown;
   role?: unknown;
+  id?: unknown;
   message?: unknown;
   content?: unknown;
+}
+
+interface SessionMetaPayload {
+  id?: unknown;
 }
 
 function topLevelTimestamp(event: unknown): string | null {
@@ -40,7 +45,11 @@ function parseAssistantMessage(payload: SessionPayload): Message | null {
       if (!item || typeof item !== "object") {
         return [];
       }
-      const value = (item as { text?: unknown }).text;
+      const typed = item as { text?: unknown; type?: unknown };
+      if (typed.type === "output_text" && typeof typed.text === "string" && typed.text.trim().length > 0) {
+        return [typed.text.trim()];
+      }
+      const value = typed.text;
       return typeof value === "string" && value.trim().length > 0 ? [value.trim()] : [];
     })
     .join("\n")
@@ -63,10 +72,28 @@ function parseMessage(event: unknown): Message | null {
   return parseUserMessage(payload) ?? parseAssistantMessage(payload);
 }
 
-function deriveThreadId(sessionPath: string): string {
+function deriveThreadIdFromFilename(sessionPath: string): string {
   const filename = basename(sessionPath, ".jsonl");
-  const sessionIdMatch = filename.match(/rollout-[^-]+-(.+)$/);
+  const sessionIdMatch = filename.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)$/);
   return sessionIdMatch ? sessionIdMatch[1]! : filename;
+}
+
+function deriveThreadId(sessionPath: string, events: unknown[]): string {
+  for (const event of events) {
+    if (!event || typeof event !== "object") {
+      continue;
+    }
+    const envelope = event as SessionEventEnvelope;
+    if (envelope.type !== "session_meta" || !envelope.payload || typeof envelope.payload !== "object") {
+      continue;
+    }
+    const sessionId = (envelope.payload as SessionMetaPayload).id;
+    if (typeof sessionId === "string" && sessionId.trim().length > 0) {
+      return sessionId.trim();
+    }
+  }
+
+  return deriveThreadIdFromFilename(sessionPath);
 }
 
 function deriveTitle(messages: Message[], fallbackId: string): string {
@@ -100,7 +127,7 @@ export function normalizeSessionThread(sessionPath: string, date: string, events
     return null;
   }
 
-  const threadId = deriveThreadId(sessionPath);
+  const threadId = deriveThreadId(sessionPath, events);
   return {
     threadId,
     title: deriveTitle(messages, threadId),

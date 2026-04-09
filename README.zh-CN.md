@@ -153,7 +153,7 @@ flowchart LR
 
 - `Node.js >= 24`
 - 完整同步流程需要 `Anki + AnkiConnect`
-- 一份 JSON 格式的 Codex 导出文件
+- 本地 `~/.codex/sessions` 下的 Codex session 文件
 
 ### 1. 安装依赖
 
@@ -177,16 +177,21 @@ npm install
 
 ### 3. 准备 Codex 导出文件
 
-项目可以读取类似下面的 JSON 导出文件：
+默认产品路径会直接读取本地 Codex session 文件：
 
 ```text
-data/fixtures/codex-export-2026-04-03.json
+~/.codex/sessions
+~/.codex/archived_sessions
 ```
+
+正常使用主流程时，不需要再手工准备 JSON 导出。
+
+手工 JSON 输入仍然保留为 debug、fixture 和 fallback 模式，可通过 `--input` 显式启用。
 
 ### 4. 运行主流程
 
 ```powershell
-npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
+npm run cli -- run daily --date 2026-04-03
 ```
 
 这条命令会：
@@ -202,7 +207,7 @@ npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-
 
 ```powershell
 $env:ANKI_CONNECT_DISABLED = "1"
-npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json --dry-run --debug
+npm run cli -- run daily --date 2026-04-03 --dry-run --debug
 ```
 
 这个模式适合用来：
@@ -227,7 +232,10 @@ npm run cli -- anki sync --date YYYY-MM-DD
 npm run cli -- review remind --date YYYY-MM-DD
 npm run cli -- dashboard today --date YYYY-MM-DD --output-dir <path>
 npm run cli -- notion sync --date YYYY-MM-DD
-npm run cli -- run daily --date YYYY-MM-DD --input <path>
+npm run cli -- run daily --date YYYY-MM-DD
+npm run cli -- import local --date YYYY-MM-DD
+npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
+npm run cli -- refresh today
 ```
 
 ### 常用参数
@@ -254,6 +262,24 @@ npm run cli -- review remind --date 2026-04-04
 npm run dashboard:today -- --date 2026-04-04 --db .\data\cache\codex-recall.db --output-dir .\data
 ```
 
+显式导入某一天的本地 session：
+
+```powershell
+npm run cli -- import local --date 2026-04-04
+```
+
+预览历史导入范围：
+
+```powershell
+npm run cli -- import history --from 2026-04-01 --to 2026-04-07 --dry-run
+```
+
+刷新今天已经稳定的 session：
+
+```powershell
+npm run cli -- refresh today
+```
+
 可选的 Notion 发布：
 
 ```powershell
@@ -270,6 +296,12 @@ $env:ANKI_CONNECT_BASE_URL = "http://127.0.0.1:8765"
 $env:ANKI_DECK_NAME = "My Deck"
 $env:ANKI_MODEL_NAME = "My Note Type"
 npm run cli -- anki sync --date 2026-04-04
+```
+
+JSON fallback 用于 fixture / debug：
+
+```powershell
+npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
 ```
 
 <a id="zh-automation"></a>

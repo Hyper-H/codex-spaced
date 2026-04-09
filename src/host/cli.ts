@@ -1,12 +1,30 @@
 import { Card, DailySummary, assertValidDate } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
-import { serializeCard, serializeDailyRun, serializeExtraction, serializeReviewReminder, serializeSummary, serializeThread, serializeTodayDashboard } from "./serializers.js";
+import {
+  serializeCard,
+  serializeDailyRun,
+  serializeExtraction,
+  serializeLocalSessionHistoryPreview,
+  serializeReviewReminder,
+  serializeSummary,
+  serializeThread,
+  serializeTodayDashboard
+} from "./serializers.js";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { CliExecutionError, serializeCliError } from "./errors.js";
 import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
+import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
+import { localCalendarDate } from "../core/time.js";
 import { writeTodayDashboardSnapshot } from "./dashboard/server.js";
+import {
+  buildLocalSessionOnboardingData,
+  ensureLocalSessionBaseline,
+  enumerateDates,
+  previewLocalSessionHistory,
+  updateHistoryImportBaseline
+} from "./local-session.js";
 
 interface ParsedArgs {
   positional: string[];
@@ -14,19 +32,22 @@ interface ParsedArgs {
 }
 
 const COMMAND_FLAGS: Record<string, string[]> = {
-  "collect": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit"],
-  "extract": ["date", "db", "output-dir", "dry-run", "debug", "force", "limit"],
-  "summarize": ["date", "db", "output-dir", "dry-run", "debug", "force"],
-  "cards generate": ["date", "db", "output-dir", "dry-run", "debug", "force"],
-  "anki sync": ["date", "db", "output-dir", "dry-run", "debug"],
-  "review remind": ["date", "db", "debug", "limit"],
-  "dashboard today": ["date", "db", "output-dir", "debug", "limit"],
-  "notion sync": ["date", "db", "output-dir", "dry-run", "debug"],
-  "run daily": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit"],
-  "run review": ["date", "db", "debug", "limit"]
+  "collect": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
+  "extract": ["date", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
+  "summarize": ["date", "db", "output-dir", "dry-run", "debug", "force", "sessions-root", "archived-sessions-root"],
+  "cards generate": ["date", "db", "output-dir", "dry-run", "debug", "force", "sessions-root", "archived-sessions-root"],
+  "anki sync": ["date", "db", "output-dir", "dry-run", "debug", "sessions-root", "archived-sessions-root"],
+  "review remind": ["date", "db", "debug", "limit", "sessions-root", "archived-sessions-root"],
+  "dashboard today": ["date", "db", "output-dir", "debug", "limit", "sessions-root", "archived-sessions-root"],
+  "notion sync": ["date", "db", "output-dir", "dry-run", "debug", "sessions-root", "archived-sessions-root"],
+  "run daily": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
+  "run review": ["date", "db", "debug", "limit", "sessions-root", "archived-sessions-root"],
+  "import local": ["date", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
+  "import history": ["from", "to", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
+  "refresh today": ["db", "output-dir", "dry-run", "debug", "limit", "sessions-root", "archived-sessions-root"]
 };
 const BOOLEAN_FLAGS = new Set(["dry-run", "debug", "force"]);
-const VALUE_FLAGS = new Set(["date", "input", "db", "output-dir", "limit"]);
+const VALUE_FLAGS = new Set(["date", "from", "to", "input", "db", "output-dir", "limit", "sessions-root", "archived-sessions-root"]);
 
 const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
   "collect": 1,
@@ -38,7 +59,10 @@ const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
   "dashboard today": 2,
   "notion sync": 2,
   "run daily": 2,
-  "run review": 2
+  "run review": 2,
+  "import local": 2,
+  "import history": 2,
+  "refresh today": 2
 };
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -199,6 +223,23 @@ function buildPipelineOptions(date: string, parsed: ParsedArgs["flags"]) {
   };
 }
 
+function createPreviewSource(
+  paths: ReturnType<typeof defaultPaths>,
+  parsed: ParsedArgs["flags"],
+  options: { allowHistory?: boolean } = {}
+) {
+  if (typeof parsed.input === "string") {
+    return new JsonThreadSource(paths.inputPath);
+  }
+
+  return new LocalSessionThreadSource({
+    sessionsRoot: paths.sessionsRoot,
+    archivedSessionsRoot: paths.archivedSessionsRoot,
+    baselineDate: options.allowHistory ? null : localCalendarDate(),
+    allowHistory: options.allowHistory === true
+  });
+}
+
 function help(): string {
   return [
     "codex-recall",
@@ -212,7 +253,10 @@ function help(): string {
     "  codex-recall review remind --date YYYY-MM-DD",
     "  codex-recall dashboard today --date YYYY-MM-DD",
     "  codex-recall notion sync --date YYYY-MM-DD [--dry-run]",
-    "  codex-recall run daily --date YYYY-MM-DD"
+    "  codex-recall run daily --date YYYY-MM-DD",
+    "  codex-recall import local --date YYYY-MM-DD",
+    "  codex-recall import history --from YYYY-MM-DD --to YYYY-MM-DD [--dry-run]",
+    "  codex-recall refresh today"
   ].join("\n");
 }
 
@@ -224,14 +268,21 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
   const command = commandKey(parsed.positional);
   const debugEnabled = booleanFlag(parsed.flags, "debug");
-  const dateCandidate = typeof parsed.flags.date === "string" ? String(parsed.flags.date) : undefined;
-  const previewPaths = defaultPaths(dateCandidate ?? "missing-date", parsed.flags);
+  const previewDateCandidate =
+    command === "refresh today"
+      ? localCalendarDate()
+      : typeof parsed.flags.date === "string"
+        ? String(parsed.flags.date)
+        : typeof parsed.flags.from === "string"
+          ? String(parsed.flags.from)
+          : "missing-date";
+  const previewPaths = defaultPaths(previewDateCandidate, parsed.flags);
   let stage = "validation";
   const counts: Record<string, number> = {};
   let runtime: ReturnType<typeof createRuntime> | null = null;
   let debugMeta = {
     command,
-    date: dateCandidate,
+    date: typeof parsed.flags.date === "string" ? String(parsed.flags.date) : undefined,
     inputPath: previewPaths.inputPath,
     dbPath: previewPaths.dbPath,
     outputDir: previewPaths.outputDir,
@@ -251,13 +302,27 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
   try {
     assertKnownFlags(command, parsed.flags);
     assertPositionalShape(command, parsed.positional);
-    const date = requireStringFlag(parsed.flags, "date");
-    assertValidDate(date);
-    const paths = defaultPaths(date, parsed.flags);
+    const isHistoryCommand = command === "import history";
+    const isRefreshToday = command === "refresh today";
+    const from = isHistoryCommand ? requireStringFlag(parsed.flags, "from") : undefined;
+    const to = isHistoryCommand ? requireStringFlag(parsed.flags, "to") : undefined;
+    const date = isHistoryCommand
+      ? from!
+      : isRefreshToday
+        ? localCalendarDate()
+        : requireStringFlag(parsed.flags, "date");
+    if (isHistoryCommand) {
+      assertValidDate(from!);
+      assertValidDate(to!);
+      enumerateDates(from!, to!);
+    } else {
+      assertValidDate(date);
+    }
+    const paths = defaultPaths(isHistoryCommand ? from! : date, parsed.flags);
     const pipelineOptions = buildPipelineOptions(date, parsed.flags);
     const resolvedDebugMeta = {
       command,
-      date,
+      date: isHistoryCommand ? from! : date,
       inputPath: paths.inputPath,
       dbPath: paths.dbPath,
       outputDir: paths.outputDir,
@@ -271,11 +336,11 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const threads =
         existsSync(paths.dbPath)
           ? await (() => {
-              runtime = createRuntime(paths, env);
+              runtime = createRuntime(paths, env, { persistBaselineIfMissing: false });
               return runtime.app.collect(pipelineOptions);
             })()
           : await (() => {
-              const allThreads = new JsonThreadSource(paths.inputPath).collectByDate(date);
+              const allThreads = createPreviewSource(paths, parsed.flags).collectByDate(date, pipelineOptions.limit);
               return allThreads.then((loaded) =>
                 typeof pipelineOptions.limit === "number" ? loaded.slice(0, pipelineOptions.limit) : loaded
               );
@@ -287,9 +352,11 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       });
     }
 
-    if (command === "run daily" && pipelineOptions.dryRun && !existsSync(paths.dbPath)) {
+    if ((command === "run daily" || command === "import local" || command === "refresh today") && pipelineOptions.dryRun && !existsSync(paths.dbPath)) {
       stage = "collect";
-      const preview = await previewDailyPipeline(new JsonThreadSource(paths.inputPath), {
+      const preview = await previewDailyPipeline(createPreviewSource(paths, parsed.flags, {
+        allowHistory: command !== "run daily"
+      }), {
         date,
         ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
       });
@@ -321,8 +388,25 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       });
     }
 
-    runtime = createRuntime(paths, env);
+    if (command === "import history" && pipelineOptions.dryRun) {
+      stage = "import history preview";
+      const preview = await previewLocalSessionHistory(paths, from!, to!, pipelineOptions.limit);
+      return withDebug(serializeLocalSessionHistoryPreview(preview), debugEnabled, {
+        ...resolvedDebugMeta,
+        date: from!,
+        import_to: to!,
+        preview_day_count: preview.totalDays,
+        preview_thread_count: preview.totalThreads,
+        preview_card_count: preview.totalEstimatedCards
+      });
+    }
+
+    runtime = createRuntime(paths, env, {
+      allowHistory: isHistoryCommand || command === "import local" || command === "refresh today",
+      persistBaselineIfMissing: command !== "dashboard today" && !pipelineOptions.dryRun
+    });
     const app = runtime.app;
+    const repo = runtime.repo;
     if (command === "collect") {
       stage = "collect";
       const threads = await app.collect(pipelineOptions);
@@ -394,6 +478,14 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "dashboard today") {
       stage = "dashboard";
       const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
+      if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
+        dashboard.onboarding = await buildLocalSessionOnboardingData(
+          paths,
+          repo,
+          dashboard.reminder.error == null,
+          Math.max(pipelineOptions.limit ?? 30, 30)
+        );
+      }
       const snapshotPath = await writeTodayDashboardSnapshot(paths.outputDir, dashboard);
       return withDebug({
         ...serializeTodayDashboard(dashboard),
@@ -402,6 +494,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         ...resolvedDebugMeta,
         due_cards_count: dashboard.reminder.dueCount,
         new_cards_count: dashboard.newCards.length,
+        onboarding_mode: dashboard.onboarding?.mode ?? null,
         snapshot_path: snapshotPath
       });
     }
@@ -435,6 +528,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
+      ensureLocalSessionBaseline(repo, date);
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "run daily");
       }
@@ -454,6 +548,109 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           : null
       }, debugEnabled, {
         ...resolvedDebugMeta,
+        threads_collected: result.threadsCollected,
+        extractions_generated: result.extractionsGenerated,
+        cards_generated: result.cardsGenerated,
+        anki_sync_status: result.ankiSync?.status ?? null,
+        partial_refresh: result.partialRefresh ?? false,
+        remaining_thread_count: result.remainingThreadCount ?? 0
+      });
+    }
+
+    if (command === "import local") {
+      stage = "import local";
+      const result = await app.runDaily(pipelineOptions);
+      updateHistoryImportBaseline(repo, date);
+      if (result.ankiSync) {
+        assertSuccessfulAnkiSync(result.ankiSync, "import local");
+      }
+      return withDebug({
+        ...serializeDailyRun(result),
+        anki_sync: result.ankiSync
+          ? {
+              status: result.ankiSync.status,
+              items: result.ankiSync.items.map((item) => ({
+                card_id: item.cardId,
+                note_id: item.noteId,
+                card_ids: item.cardIds,
+                result: "result" in item ? item.result ?? null : null,
+                error: "error" in item ? item.error ?? null : null
+              }))
+            }
+          : null
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        import_mode: "single_day",
+        threads_collected: result.threadsCollected,
+        extractions_generated: result.extractionsGenerated,
+        cards_generated: result.cardsGenerated,
+        anki_sync_status: result.ankiSync?.status ?? null,
+        partial_refresh: result.partialRefresh ?? false,
+        remaining_thread_count: result.remainingThreadCount ?? 0
+      });
+    }
+
+    if (command === "import history") {
+      stage = "import history";
+      const days = [];
+      for (const historyDate of enumerateDates(from!, to!)) {
+        const result = await app.runDaily({
+          ...pipelineOptions,
+          date: historyDate
+        });
+        if (result.ankiSync) {
+          assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
+        }
+        days.push({
+          date: historyDate,
+          ...serializeDailyRun(result),
+          anki_sync_status: result.ankiSync?.status ?? null
+        });
+      }
+      updateHistoryImportBaseline(repo, from!);
+      return withDebug({
+        from: from,
+        to,
+        days
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        date: from!,
+        import_to: to!,
+        imported_days: days.length,
+        imported_threads: days.reduce((total, day) => total + Number(day.threads_collected ?? 0), 0),
+        imported_cards: days.reduce((total, day) => total + Number(day.cards_generated ?? 0), 0)
+      });
+    }
+
+    if (command === "refresh today") {
+      stage = "refresh today";
+      ensureLocalSessionBaseline(repo, date);
+      const result = await app.runDaily({
+        ...pipelineOptions,
+        date,
+        force: true
+      });
+      if (result.ankiSync) {
+        assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
+      }
+      return withDebug({
+        ...serializeDailyRun(result),
+        anki_sync: result.ankiSync
+          ? {
+              status: result.ankiSync.status,
+              items: result.ankiSync.items.map((item) => ({
+                card_id: item.cardId,
+                note_id: item.noteId,
+                card_ids: item.cardIds,
+                result: "result" in item ? item.result ?? null : null,
+                error: "error" in item ? item.error ?? null : null
+              }))
+            }
+          : null
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        date,
+        refresh_today: true,
         threads_collected: result.threadsCollected,
         extractions_generated: result.extractionsGenerated,
         cards_generated: result.cardsGenerated,

@@ -1,7 +1,32 @@
-import { Card, DailySummary, LearningExtraction, ReviewQueue, ReviewReminder, Thread, TodayDashboardData } from "./domain.js";
+import {
+  Card,
+  DailySummary,
+  LearningExtraction,
+  LocalSessionBaseline,
+  LocalSessionEstimateDay,
+  LocalSessionImportState,
+  ReviewQueue,
+  ReviewReminder,
+  Thread,
+  TodayDashboardData
+} from "./domain.js";
 
 export interface ThreadSource {
   collectByDate(date: string, limit?: number): Promise<Thread[]>;
+}
+
+export interface LocalSessionThreadRecord {
+  thread: Thread;
+  sessionId: string;
+  rootKind: "sessions" | "archived_sessions";
+  sessionPath: string;
+  fileSize: number;
+  fileMtimeMs: number;
+  contentHash: string;
+}
+
+export interface ThreadSourceWithRecords extends ThreadSource {
+  collectRecordsByDate(date: string, limit?: number): Promise<LocalSessionThreadRecord[]>;
 }
 
 export interface ArtifactWriter {
@@ -75,6 +100,11 @@ export interface RecallRepository {
   markSyncSuccess(entityType: "daily_summary" | "card", entityId: string, remoteId: string): void;
   markSyncFailure(entityType: "daily_summary" | "card", entityId: string, error: string): void;
   clearSyncState(entityType: "daily_summary" | "card", entityId: string): void;
+  getLocalSessionBaseline(): LocalSessionBaseline | null;
+  setLocalSessionBaseline(baseline: LocalSessionBaseline): void;
+  getLocalSessionImportState(sessionId: string): LocalSessionImportState | null;
+  saveLocalSessionImportStates(states: LocalSessionImportState[]): number;
+  listLocalSessionImportStatesByDate(date: string): LocalSessionImportState[];
 }
 
 export interface SyncResult {
@@ -132,3 +162,14 @@ export interface ReviewQueueResult extends ReviewQueue {}
 export interface ReviewReminderResult extends ReviewReminder {}
 
 export interface TodayDashboardResult extends TodayDashboardData {}
+
+export interface LocalSessionHistoryPreviewResult {
+  from: string;
+  to: string;
+  days: LocalSessionEstimateDay[];
+  totalDays: number;
+  totalThreads: number;
+  totalEstimatedLearningPoints: number;
+  totalEstimatedCards: number;
+  generatedAt: string;
+}

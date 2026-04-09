@@ -1,19 +1,33 @@
-import { ThreadSource } from "../../core/contracts.js";
+import { LocalSessionThreadRecord, ThreadSource, ThreadSourceWithRecords } from "../../core/contracts.js";
 import { Thread, assertValidDate } from "../../core/domain.js";
 import { DiscoveryOptions, discoverSessionFilesByDate } from "./session-discovery.js";
 import { normalizeSessionThread } from "./session-normalizer.js";
-import { readSessionEvents } from "./session-reader.js";
+import { readSessionFile } from "./session-reader.js";
 
 export interface LocalSessionSourceOptions extends DiscoveryOptions {
   sessionsRoot: string;
   archivedSessionsRoot?: string;
+  baselineDate?: string | null;
+  allowHistory?: boolean;
 }
 
-export class LocalSessionThreadSource implements ThreadSource {
+export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   constructor(private readonly options: LocalSessionSourceOptions) {}
 
   async collectByDate(date: string, limit?: number): Promise<Thread[]> {
+    const records = await this.collectRecordsByDate(date, limit);
+    return records.map((record) => record.thread);
+  }
+
+  async collectRecordsByDate(date: string, limit?: number): Promise<LocalSessionThreadRecord[]> {
     assertValidDate(date);
+    if (
+      this.options.allowHistory !== true &&
+      this.options.baselineDate &&
+      date < this.options.baselineDate
+    ) {
+      return [];
+    }
     const roots = {
       sessions: this.options.sessionsRoot,
       ...(this.options.archivedSessionsRoot
@@ -26,11 +40,23 @@ export class LocalSessionThreadSource implements ThreadSource {
       this.options
     );
     const selectedFiles = typeof limit === "number" ? files.slice(0, limit) : files;
-    const threads = await Promise.all(selectedFiles.map(async (file) => {
-      const events = await readSessionEvents(file.sessionPath);
-      return normalizeSessionThread(file.sessionPath, file.date, events);
+    const records = await Promise.all(selectedFiles.map(async (file) => {
+      const sessionFile = await readSessionFile(file.sessionPath);
+      const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
+      if (!thread) {
+        return null;
+      }
+      return {
+        thread,
+        sessionId: thread.threadId,
+        rootKind: file.rootKind,
+        sessionPath: file.sessionPath,
+        fileSize: file.stats.size,
+        fileMtimeMs: file.stats.mtimeMs,
+        contentHash: sessionFile.contentHash
+      } satisfies LocalSessionThreadRecord;
     }));
 
-    return threads.filter((thread): thread is Thread => thread !== null);
+    return records.filter((record): record is LocalSessionThreadRecord => record !== null);
   }
 }

@@ -153,7 +153,7 @@ This project is especially useful for:
 
 - `Node.js >= 24`
 - `Anki + AnkiConnect` for the full sync workflow
-- a Codex thread export in JSON format
+- local Codex session files under `~/.codex/sessions`
 
 ### 1. Install dependencies
 
@@ -177,16 +177,21 @@ Default runtime assumptions:
 
 ### 3. Prepare a Codex thread export
 
-The project can read a fixture-style JSON export such as:
+The default product path now reads local Codex session files from:
 
 ```text
-data/fixtures/codex-export-2026-04-03.json
+~/.codex/sessions
+~/.codex/archived_sessions
 ```
+
+You do not need to prepare a manual JSON export for the normal workflow.
+
+Manual JSON input is still supported for debug, fixtures, and fallback mode via `--input`.
 
 ### 4. Run the main daily pipeline
 
 ```powershell
-npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
+npm run cli -- run daily --date 2026-04-03
 ```
 
 This command:
@@ -202,7 +207,7 @@ If you want to test the pipeline without a running Anki instance:
 
 ```powershell
 $env:ANKI_CONNECT_DISABLED = "1"
-npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json --dry-run --debug
+npm run cli -- run daily --date 2026-04-03 --dry-run --debug
 ```
 
 This is useful for:
@@ -227,7 +232,10 @@ npm run cli -- anki sync --date YYYY-MM-DD
 npm run cli -- review remind --date YYYY-MM-DD
 npm run cli -- dashboard today --date YYYY-MM-DD --output-dir <path>
 npm run cli -- notion sync --date YYYY-MM-DD
-npm run cli -- run daily --date YYYY-MM-DD --input <path>
+npm run cli -- run daily --date YYYY-MM-DD
+npm run cli -- import local --date YYYY-MM-DD
+npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
+npm run cli -- refresh today
 ```
 
 ### Useful Flags
@@ -254,6 +262,24 @@ Generate a local dashboard snapshot:
 npm run dashboard:today -- --date 2026-04-04 --db .\data\cache\codex-recall.db --output-dir .\data
 ```
 
+Import one local day explicitly:
+
+```powershell
+npm run cli -- import local --date 2026-04-04
+```
+
+Preview a local history import:
+
+```powershell
+npm run cli -- import history --from 2026-04-01 --to 2026-04-07 --dry-run
+```
+
+Refresh stable sessions from today:
+
+```powershell
+npm run cli -- refresh today
+```
+
 Optional Notion publishing:
 
 ```powershell
@@ -270,6 +296,12 @@ $env:ANKI_CONNECT_BASE_URL = "http://127.0.0.1:8765"
 $env:ANKI_DECK_NAME = "My Deck"
 $env:ANKI_MODEL_NAME = "My Note Type"
 npm run cli -- anki sync --date 2026-04-04
+```
+
+JSON fallback for fixtures/debug:
+
+```powershell
+npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
 ```
 
 <a id="automation"></a>

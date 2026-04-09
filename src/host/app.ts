@@ -126,6 +126,7 @@ export class RecallApp {
       summary: this.repo.getDailySummary(date),
       newCards: this.repo.listCardsTouchedOnDate(date),
       reminder,
+      onboarding: null,
       generatedAt: nowIso()
     };
   }

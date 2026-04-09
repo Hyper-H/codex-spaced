@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync } from "node:fs";
+import { readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { executeCli } from "../src/host/cli.js";
+import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
+
+function line(payload: unknown): string {
+  return `${JSON.stringify(payload)}\n`;
+}
+
+async function writeStableSessionFile(root: string, date: string, name: string, contents: string) {
+  const dirPath = join(root, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+  await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+  const filePath = join(dirPath, name);
+  await writeFile(filePath, contents, "utf8");
+  const stableTime = new Date(Date.now() - 180_000);
+  await utimes(filePath, stableTime, stableTime);
+  return filePath;
+}
+
+test("SqliteRepository persists local session baseline and import state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-state-"));
+  const dbPath = join(workspace, "state.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: "2026-04-09",
+      setAt: "2026-04-09T00:00:00.000Z"
+    });
+    repo.saveLocalSessionImportStates([
+      {
+        sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+        threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+        rootKind: "sessions",
+        sessionPath: "C:\\Users\\user\\.codex\\sessions\\2026\\04\\09\\rollout-2026-04-09T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+        date: "2026-04-09",
+        fileSize: 128,
+        fileMtimeMs: 123456,
+        contentHash: "abc123",
+        firstSeenAt: "2026-04-09T00:00:00.000Z",
+        lastSeenAt: "2026-04-09T00:00:00.000Z",
+        importedAt: "2026-04-09T00:00:00.000Z"
+      }
+    ]);
+
+    assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, "2026-04-09");
+    assert.equal(repo.getLocalSessionImportState("019cecd5-ae16-7113-98d3-add9f999a47a")?.contentHash, "abc123");
+    assert.equal(repo.listLocalSessionImportStatesByDate("2026-04-09").length, 1);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import history dry-run previews local session estimates without JSON input", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-preview-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "Why use SQLite here?" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "It keeps the system local-first." }] } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--dry-run", "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { total_days: number; total_threads: number; total_estimated_cards: number; days: Array<{ date: string }> };
+
+    assert.equal(result.total_days, 1);
+    assert.equal(result.total_threads, 1);
+    assert.ok(result.total_estimated_cards >= 0);
+    assert.equal(result.days[0]?.date, date);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard today renders onboarding when local-session baseline is not initialized", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "How do I wire onboarding?" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Start with a baseline and preview." }] } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string; history_days: Array<unknown> } | null; snapshot_path: string };
+
+    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+    assert.equal(result.onboarding?.history_days.length, 1);
+    assert.equal(existsSync(result.snapshot_path), true);
+    const html = await readFile(result.snapshot_path, "utf8");
+    assert.match(html, /Codex Recall Setup/);
+    assert.match(html, /Import local Codex sessions/i);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

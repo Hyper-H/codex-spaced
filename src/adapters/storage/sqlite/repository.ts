@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { RecallRepository, ReviewHistoryEntry, SyncCandidate, SyncState } from "../../../core/contracts.js";
-import { Card, DailySummary, LearningExtraction, Thread, nowIso } from "../../../core/domain.js";
+import { Card, DailySummary, LearningExtraction, LocalSessionBaseline, LocalSessionImportState, Thread, nowIso } from "../../../core/domain.js";
 import { scheduleNextReview } from "../../../core/scheduler.js";
 
 function toJson(value: unknown): string {
@@ -907,6 +907,91 @@ export class SqliteRepository implements RecallRepository {
     this.db.prepare(`DELETE FROM sync_state WHERE entity_type = ? AND entity_id = ?`).run(entityType, entityId);
   }
 
+  getLocalSessionBaseline(): LocalSessionBaseline | null {
+    const row = this.db.prepare(`
+      SELECT value_json
+      FROM project_settings
+      WHERE setting_key = 'local_session_baseline'
+    `).get() as Record<string, unknown> | undefined;
+    return row ? fromJson<LocalSessionBaseline>(String(row.value_json)) : null;
+  }
+
+  setLocalSessionBaseline(baseline: LocalSessionBaseline): void {
+    this.db.prepare(`
+      INSERT INTO project_settings (setting_key, value_json, updated_at)
+      VALUES ('local_session_baseline', ?, ?)
+      ON CONFLICT(setting_key) DO UPDATE SET
+        value_json = excluded.value_json,
+        updated_at = excluded.updated_at
+    `).run(toJson(baseline), nowIso());
+  }
+
+  getLocalSessionImportState(sessionId: string): LocalSessionImportState | null {
+    const row = this.db.prepare(`
+      SELECT
+        session_id, thread_id, root_kind, session_path, date, file_size, file_mtime_ms,
+        content_hash, first_seen_at, last_seen_at, imported_at
+      FROM local_session_import_state
+      WHERE session_id = ?
+    `).get(sessionId) as Record<string, unknown> | undefined;
+
+    return row ? this.mapLocalSessionImportStateRow(row) : null;
+  }
+
+  saveLocalSessionImportStates(states: LocalSessionImportState[]): number {
+    const statement = this.db.prepare(`
+      INSERT INTO local_session_import_state (
+        session_id, thread_id, root_kind, session_path, date, file_size, file_mtime_ms,
+        content_hash, first_seen_at, last_seen_at, imported_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        thread_id = excluded.thread_id,
+        root_kind = excluded.root_kind,
+        session_path = excluded.session_path,
+        date = excluded.date,
+        file_size = excluded.file_size,
+        file_mtime_ms = excluded.file_mtime_ms,
+        content_hash = excluded.content_hash,
+        first_seen_at = CASE
+          WHEN local_session_import_state.first_seen_at = '' THEN excluded.first_seen_at
+          ELSE local_session_import_state.first_seen_at
+        END,
+        last_seen_at = excluded.last_seen_at,
+        imported_at = excluded.imported_at
+    `);
+
+    for (const state of states) {
+      const current = this.getLocalSessionImportState(state.sessionId);
+      statement.run(
+        state.sessionId,
+        state.threadId,
+        state.rootKind,
+        state.sessionPath,
+        state.date,
+        state.fileSize,
+        state.fileMtimeMs,
+        state.contentHash,
+        current?.firstSeenAt ?? state.firstSeenAt,
+        state.lastSeenAt,
+        state.importedAt
+      );
+    }
+
+    return states.length;
+  }
+
+  listLocalSessionImportStatesByDate(date: string): LocalSessionImportState[] {
+    return this.db.prepare(`
+      SELECT
+        session_id, thread_id, root_kind, session_path, date, file_size, file_mtime_ms,
+        content_hash, first_seen_at, last_seen_at, imported_at
+      FROM local_session_import_state
+      WHERE date = ?
+      ORDER BY session_path ASC
+    `).all(date).map((row) => this.mapLocalSessionImportStateRow(row as Record<string, unknown>));
+  }
+
   markAnkiSyncPending(cardId: string, mutationDate: string): void {
     this.db.prepare(`
       UPDATE cards
@@ -992,6 +1077,22 @@ export class SqliteRepository implements RecallRepository {
       ankiLastAttemptAt: row.anki_last_attempt_at ? String(row.anki_last_attempt_at) : null,
       ankiLastSuccessAt: row.anki_last_success_at ? String(row.anki_last_success_at) : null,
       ankiLastError: row.anki_last_error ? String(row.anki_last_error) : null
+    };
+  }
+
+  private mapLocalSessionImportStateRow(row: Record<string, unknown>): LocalSessionImportState {
+    return {
+      sessionId: String(row.session_id),
+      threadId: String(row.thread_id),
+      rootKind: String(row.root_kind) as LocalSessionImportState["rootKind"],
+      sessionPath: String(row.session_path),
+      date: String(row.date),
+      fileSize: Number(row.file_size),
+      fileMtimeMs: Number(row.file_mtime_ms),
+      contentHash: String(row.content_hash),
+      firstSeenAt: String(row.first_seen_at),
+      lastSeenAt: String(row.last_seen_at),
+      importedAt: String(row.imported_at)
     };
   }
 }

@@ -23,7 +23,9 @@ function dateParts(date: string): [string, string, string] {
 async function listJsonlFiles(dirPath: string): Promise<Dirent[]> {
   try {
     const entries = await readdir(dirPath, { withFileTypes: true });
-    return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"));
+    return entries.filter(
+      (entry) => entry.isFile() && /^rollout-.*\.jsonl$/i.test(entry.name)
+    );
   } catch (error) {
     const candidate = error as NodeJS.ErrnoException;
     if (candidate.code === "ENOENT") {

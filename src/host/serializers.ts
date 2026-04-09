@@ -1,5 +1,16 @@
-import { Card, DailyRunResult, DailySummary, LearningExtraction, ReviewQueue, ReviewReminder, Thread, TodayDashboardData } from "../core/domain.js";
-import { SyncState } from "../core/contracts.js";
+import {
+  Card,
+  DailyRunResult,
+  DailySummary,
+  LearningExtraction,
+  LocalSessionEstimateDay,
+  LocalSessionOnboardingData,
+  ReviewQueue,
+  ReviewReminder,
+  Thread,
+  TodayDashboardData
+} from "../core/domain.js";
+import { LocalSessionHistoryPreviewResult, SyncState } from "../core/contracts.js";
 
 export function serializeThread(thread: Thread) {
   return {
@@ -104,6 +115,7 @@ export function serializeTodayDashboard(data: TodayDashboardData) {
     summary: data.summary ? serializeSummary(data.summary) : null,
     new_cards: data.newCards.map(serializeCard),
     reminder: serializeReviewReminder(data.reminder),
+    onboarding: data.onboarding ? serializeLocalSessionOnboarding(data.onboarding) : null,
     generated_at: data.generatedAt
   };
 }
@@ -129,5 +141,45 @@ export function serializeSyncState(syncState: SyncState) {
     last_attempt_at: syncState.lastAttemptAt,
     last_success_at: syncState.lastSuccessAt,
     last_error: syncState.lastError
+  };
+}
+
+export function serializeLocalSessionEstimateDay(day: LocalSessionEstimateDay) {
+  return {
+    date: day.date,
+    thread_count: day.threadCount,
+    estimated_learning_points: day.estimatedLearningPoints,
+    estimated_cards: day.estimatedCards
+  };
+}
+
+export function serializeLocalSessionHistoryPreview(preview: LocalSessionHistoryPreviewResult) {
+  return {
+    from: preview.from,
+    to: preview.to,
+    days: preview.days.map(serializeLocalSessionEstimateDay),
+    total_days: preview.totalDays,
+    total_threads: preview.totalThreads,
+    total_estimated_learning_points: preview.totalEstimatedLearningPoints,
+    total_estimated_cards: preview.totalEstimatedCards,
+    generated_at: preview.generatedAt
+  };
+}
+
+export function serializeLocalSessionOnboarding(data: LocalSessionOnboardingData) {
+  return {
+    mode: data.mode,
+    baseline: data.baseline
+      ? {
+          mode: data.baseline.mode,
+          effective_from: data.baseline.effectiveFrom,
+          set_at: data.baseline.setAt
+        }
+      : null,
+    sessions_detected: data.sessionsDetected,
+    archived_sessions_detected: data.archivedSessionsDetected,
+    anki_available: data.ankiAvailable,
+    history_days: data.historyDays.map(serializeLocalSessionEstimateDay),
+    start_from_now_date: data.startFromNowDate
   };
 }

@@ -24,16 +24,16 @@ async function writeSessionFile(root: string, date: string, name: string, conten
 }
 
 test("normalizeSessionThread keeps only user and assistant transcript content", () => {
-  const thread = normalizeSessionThread("rollout-123-session-abc.jsonl", "2026-04-08", [
-    { type: "session_meta", payload: { id: "meta" } },
+  const thread = normalizeSessionThread("rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl", "2026-04-08", [
+    { type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } },
     { type: "event_msg", timestamp: "2026-04-08T10:00:00.000Z", payload: { type: "user_message", message: "How does this work?" } },
     { type: "response_item", payload: { type: "tool_output", role: "tool", content: [{ text: "ignore me" }] } },
-    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ text: "It works like this." }, { text: "Second paragraph." }] } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "It works like this." }, { text: "Second paragraph." }] } },
     { type: "response_item", payload: { type: "reasoning", summary: "internal" } }
   ]);
 
   assert.ok(thread);
-  assert.equal(thread?.threadId, "session-abc");
+  assert.equal(thread?.threadId, "019cecd5-ae16-7113-98d3-add9f999a47a");
   assert.equal(thread?.date, "2026-04-08");
   assert.equal(thread?.createdAt, "2026-04-08T10:00:00.000Z");
   assert.equal(thread?.source, "codex-local-session");
@@ -53,18 +53,18 @@ test("discoverSessionFilesByDate filters unstable and empty files", async () => 
     const stableFile = await writeSessionFile(
       sessionsRoot,
       date,
-      "rollout-001-thread-a.jsonl",
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
       line({ type: "event_msg", payload: { type: "user_message", message: "hello" } })
     );
     await writeSessionFile(
       archivedRoot,
       date,
-      "rollout-002-thread-b.jsonl",
+      "rollout-2026-04-08T09-15-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
       line({ type: "event_msg", payload: { type: "user_message", message: "hi" } })
     );
 
     const unstableDir = join(sessionsRoot, "2026", "04", "08");
-    const unstablePath = join(unstableDir, "rollout-003-thread-c.jsonl");
+    const unstablePath = join(unstableDir, "rollout-2026-04-08T09-30-00-019cecd5-ae16-7113-98d3-add9f999a47c.jsonl");
     await writeFile(unstablePath, line({ type: "event_msg", payload: { type: "user_message", message: "skip me" } }), "utf8");
 
     const files = await discoverSessionFilesByDate(
@@ -75,7 +75,7 @@ test("discoverSessionFilesByDate filters unstable and empty files", async () => 
     assert.equal(files.length, 2);
     assert.deepEqual(files.map((file) => file.sessionPath).sort(), [
       stableFile,
-      join(archivedRoot, "2026", "04", "08", "rollout-002-thread-b.jsonl")
+      join(archivedRoot, "2026", "04", "08", "rollout-2026-04-08T09-15-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl")
     ].sort());
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -91,10 +91,11 @@ test("LocalSessionThreadSource collects stable local session threads by date", a
     await writeSessionFile(
       sessionsRoot,
       date,
-      "rollout-001-thread-a.jsonl",
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
       [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
         line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "Explain the config." } }),
-        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ text: "Here is the explanation." }] } })
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Here is the explanation." }] } })
       ].join("")
     );
 
@@ -102,7 +103,7 @@ test("LocalSessionThreadSource collects stable local session threads by date", a
     const threads = await source.collectByDate(date);
 
     assert.equal(threads.length, 1);
-    assert.equal(threads[0]?.threadId, "thread-a");
+    assert.equal(threads[0]?.threadId, "019cecd5-ae16-7113-98d3-add9f999a47a");
     assert.equal(threads[0]?.title, "Explain the config.");
     assert.equal(threads[0]?.createdAt, "2026-04-08T09:00:00.000Z");
     assert.equal(threads[0]?.source, "codex-local-session");

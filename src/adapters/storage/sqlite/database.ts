@@ -103,6 +103,26 @@ export function openDatabase(dbPath: string): DatabaseSync {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (entity_type, entity_id)
     );
+
+    CREATE TABLE IF NOT EXISTS project_settings (
+      setting_key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS local_session_import_state (
+      session_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      root_kind TEXT NOT NULL,
+      session_path TEXT NOT NULL,
+      date TEXT NOT NULL,
+      file_size INTEGER NOT NULL,
+      file_mtime_ms REAL NOT NULL,
+      content_hash TEXT NOT NULL,
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      imported_at TEXT NOT NULL
+    );
   `);
 
   addColumnIfMissing(database, "cards", "canonical_key", "TEXT NOT NULL DEFAULT ''");
@@ -123,8 +143,19 @@ export function openDatabase(dbPath: string): DatabaseSync {
   addColumnIfMissing(database, "sync_state", "last_success_at", "TEXT");
   addColumnIfMissing(database, "sync_state", "last_error", "TEXT");
   addColumnIfMissing(database, "sync_state", "updated_at", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "thread_id", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "root_kind", "TEXT NOT NULL DEFAULT 'sessions'");
+  addColumnIfMissing(database, "local_session_import_state", "session_path", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "date", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "file_size", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(database, "local_session_import_state", "file_mtime_ms", "REAL NOT NULL DEFAULT 0");
+  addColumnIfMissing(database, "local_session_import_state", "content_hash", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "first_seen_at", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "last_seen_at", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, "local_session_import_state", "imported_at", "TEXT NOT NULL DEFAULT ''");
   backfillCanonicalKeys(database);
   database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_canonical_key ON cards(canonical_key);`);
+  database.exec(`CREATE INDEX IF NOT EXISTS idx_local_session_import_state_date ON local_session_import_state(date);`);
 
   return database;
 }

@@ -24,6 +24,26 @@ export interface Thread {
   source: string;
 }
 
+export interface LocalSessionBaseline {
+  mode: "start_from_now" | "history_import";
+  effectiveFrom: string;
+  setAt: string;
+}
+
+export interface LocalSessionImportState {
+  sessionId: string;
+  threadId: string;
+  rootKind: "sessions" | "archived_sessions";
+  sessionPath: string;
+  date: string;
+  fileSize: number;
+  fileMtimeMs: number;
+  contentHash: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  importedAt: string;
+}
+
 export interface ReviewPoint {
   question: string;
   answer: string;
@@ -118,7 +138,25 @@ export interface TodayDashboardData {
   summary: DailySummary | null;
   newCards: Card[];
   reminder: ReviewReminder;
+  onboarding: LocalSessionOnboardingData | null;
   generatedAt: string;
+}
+
+export interface LocalSessionEstimateDay {
+  date: string;
+  threadCount: number;
+  estimatedLearningPoints: number;
+  estimatedCards: number;
+}
+
+export interface LocalSessionOnboardingData {
+  mode: "local_session_onboarding";
+  baseline: LocalSessionBaseline | null;
+  sessionsDetected: boolean;
+  archivedSessionsDetected: boolean;
+  ankiAvailable: boolean;
+  historyDays: LocalSessionEstimateDay[];
+  startFromNowDate: string;
 }
 
 export function normalizeDate(value: string): string {

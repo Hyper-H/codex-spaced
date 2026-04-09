@@ -1,9 +1,19 @@
 import { generateCards } from "./cards.js";
-import { DailyPipelineOptions, DailyPipelineResult, RecallRepository, ReviewQueueResult, ThreadSource, ArtifactWriter } from "./contracts.js";
+import {
+  DailyPipelineOptions,
+  DailyPipelineResult,
+  LocalSessionThreadRecord,
+  RecallRepository,
+  ReviewQueueResult,
+  ThreadSource,
+  ThreadSourceWithRecords,
+  ArtifactWriter
+} from "./contracts.js";
 import { assertValidDate } from "./domain.js";
 import { extractLearning } from "./extractor.js";
 import { dueCards } from "./scheduler.js";
 import { summarizeDay } from "./summarizer.js";
+import { buildLocalSessionImportStates } from "../adapters/codex-local-source/import-state.js";
 
 function artifactFileName(date: string, limit: number | undefined, ids: string[], suffix: string): string {
   const safeIds = ids.map((id) => id.replace(/[^A-Za-z0-9._-]+/g, "_"));
@@ -20,7 +30,11 @@ export async function collectThreads(
   options: DailyPipelineOptions
 ) {
   assertValidDate(options.date);
-  const allThreads = await source.collectByDate(options.date);
+  const withRecords = source as Partial<ThreadSourceWithRecords>;
+  const allRecords = typeof withRecords.collectRecordsByDate === "function"
+    ? await withRecords.collectRecordsByDate(options.date)
+    : null;
+  const allThreads = allRecords ? allRecords.map((record) => record.thread) : await source.collectByDate(options.date);
   const existingDeferredExtractions = !options.dryRun
     ? repo.listExtractionsByThreadIds(
         allThreads
@@ -69,6 +83,10 @@ export async function collectThreads(
   const threads = typeof options.limit === "number"
     ? candidateThreads.slice(0, options.limit)
     : candidateThreads;
+  const selectedThreadIds = new Set(threads.map((thread) => thread.threadId));
+  const selectedRecords = allRecords
+    ? allRecords.filter((record) => selectedThreadIds.has(record.thread.threadId))
+    : [];
   const deferredThreadIds = typeof options.limit === "number"
     ? candidateThreads.slice(options.limit).map((thread) => thread.threadId)
     : [];
@@ -79,6 +97,9 @@ export async function collectThreads(
   if (!options.dryRun) {
     repo.invalidateThreads(deferredThreadIds);
     repo.upsertThreads(threads);
+    if (selectedRecords.length > 0) {
+      repo.saveLocalSessionImportStates(buildLocalSessionImportStates(selectedRecords));
+    }
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }
 

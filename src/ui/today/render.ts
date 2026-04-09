@@ -17,6 +17,97 @@ function renderList(items: string[]): string {
 }
 
 export function renderTodayDashboardPage(data: TodayDashboardData): string {
+  if (data.onboarding) {
+    const onboarding = data.onboarding;
+    const daysMarkup = onboarding.historyDays.length === 0
+      ? `<p class="empty">No stable history days are available yet.</p>`
+      : `<div class="card-grid">${onboarding.historyDays.map((day) => `
+          <article class="card">
+            <p class="eyebrow">${escapeHtml(day.date)}</p>
+            <h3>${day.threadCount} thread(s)</h3>
+            <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
+            <p>Estimated cards: ${day.estimatedCards}</p>
+          </article>
+        `).join("")}</div>`;
+
+    return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Codex Recall Setup</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f4efe6;
+        --panel: rgba(255, 252, 246, 0.92);
+        --ink: #1f2933;
+        --muted: #52606d;
+        --accent: #b45309;
+        --line: rgba(82, 96, 109, 0.18);
+        --shadow: 0 20px 40px rgba(31, 41, 51, 0.08);
+        --radius: 22px;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at top left, rgba(246, 173, 85, 0.28), transparent 34%),
+          linear-gradient(180deg, #f7f1e8 0%, var(--bg) 100%);
+      }
+      main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+      .hero, .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 28px;
+        padding: 24px;
+        box-shadow: var(--shadow);
+      }
+      .hero h1 { margin: 0 0 10px; font-size: clamp(2rem, 4vw, 3.1rem); }
+      .hero p { margin: 8px 0; line-height: 1.6; }
+      .eyebrow { color: var(--accent); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+      .muted, .empty { color: var(--muted); }
+      .layout { display: grid; grid-template-columns: 1fr; gap: 20px; margin-top: 20px; }
+      .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+      .card {
+        border-radius: 18px;
+        background: rgba(255,255,255,0.72);
+        border: 1px solid var(--line);
+        padding: 16px;
+      }
+      code {
+        display: block;
+        margin-top: 10px;
+        background: rgba(31, 41, 51, 0.06);
+        border-radius: 12px;
+        padding: 12px;
+        overflow-x: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="hero">
+        <p class="eyebrow">Codex Recall Setup</p>
+        <h1>Import local Codex sessions</h1>
+        <p>This workspace has not completed local-session setup yet.</p>
+        <p class="muted">Detected sessions: ${onboarding.sessionsDetected ? "yes" : "no"} · archived: ${onboarding.archivedSessionsDetected ? "yes" : "no"} · Anki: ${onboarding.ankiAvailable ? "available" : "not detected"}</p>
+        <p class="muted">To start from now, set the baseline to ${escapeHtml(onboarding.startFromNowDate)}. To import history, preview the dates below and run an explicit import command.</p>
+        <code>npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run</code>
+        <code>npm run cli -- import local --date ${escapeHtml(onboarding.startFromNowDate)}</code>
+        <code>npm run cli -- refresh today</code>
+      </section>
+      <section class="panel">
+        <h2>History Estimate</h2>
+        ${daysMarkup}
+      </section>
+    </main>
+  </body>
+</html>`;
+  }
+
   const summary = data.summary;
   const newCardsMarkup = data.newCards.length === 0
     ? `<p class="empty">No new cards captured today.</p>`
