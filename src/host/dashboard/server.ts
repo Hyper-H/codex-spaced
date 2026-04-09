@@ -26,6 +26,13 @@ function parseSelectedDates(value: string | null): string[] {
   return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))].sort();
 }
 
+function collectSelectedDates(params: URLSearchParams): string[] {
+  return [...new Set([
+    ...params.getAll("selected").flatMap((value) => parseSelectedDates(value)),
+    ...parseSelectedDates(params.get("selected_dates"))
+  ])].sort();
+}
+
 export async function startTodayDashboardServer(controller: TodayDashboardServerController, port = 4173): Promise<{ port: number; close(): Promise<void> }> {
   const server = createServer(async (request, response) => {
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -51,7 +58,7 @@ export async function startTodayDashboardServer(controller: TodayDashboardServer
         }
         const body = Buffer.concat(chunks).toString("utf8");
         const params = new URLSearchParams(body);
-        const selectedDates = parseSelectedDates(params.get("selected_dates"));
+        const selectedDates = collectSelectedDates(params);
         await controller.importHistory(selectedDates);
         response.writeHead(302, { Location: "/" });
         response.end();

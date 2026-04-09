@@ -46,6 +46,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
             `).join("")}</div>
             <div class="toolbar" style="margin-top:16px;">
               <button type="submit">Update preview</button>
+              <button type="submit" formaction="/actions/import-history" formmethod="POST">Import selected history</button>
             </div>
           </form>`
         : `<div class="card-grid">${onboarding.historyDays.map((day) => `
@@ -65,8 +66,6 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
           <div class="stat"><strong>${onboarding.preview.totalEstimatedCards}</strong><span>Estimated persisted cards</span></div>
         </div>`
       : `<p class="empty">Select one or more days to preview import totals.</p>`;
-
-    const selectedValue = escapeHtml(onboarding.selectedDates.join(","));
 
     return `<!doctype html>
 <html lang="en">
@@ -165,10 +164,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
         ${previewMarkup}
         ${daysMarkup}
         ${interactiveOnboarding
-          ? `<form method="POST" action="/actions/import-history" class="toolbar" style="margin-top:18px;">
-               <input type="hidden" name="selected_dates" value="${selectedValue}" />
-               <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
-             </form>`
+          ? ``
           : `<p class="muted">Static snapshots are read-only. Open the interactive dashboard server to run setup actions.</p>`}
       </section>
     </main>

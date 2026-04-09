@@ -288,6 +288,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
   let stage = "validation";
   const counts: Record<string, number> = {};
   let runtime: ReturnType<typeof createRuntime> | null = null;
+  let keepRuntimeOpen = false;
   let debugMeta = {
     command,
     date: typeof parsed.flags.date === "string" ? String(parsed.flags.date) : undefined,
@@ -499,10 +500,42 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         return dashboard;
       };
       if (booleanFlag(parsed.flags, "serve")) {
+        runtime.close();
+        runtime = null;
+        keepRuntimeOpen = true;
+
+        const loadInteractiveDashboard = async (selectedDates: string[] = []) => {
+          const dashboardRuntime = createRuntime(paths, env, {
+            persistBaselineIfMissing: false
+          });
+          try {
+            const dashboard = await dashboardRuntime.app.todayDashboard(date, pipelineOptions.limit);
+            if (!paths.useJsonInput && dashboardRuntime.repo.getLocalSessionBaseline() === null && !dashboardRuntime.repo.hasLearningData()) {
+              dashboard.onboarding = await buildLocalSessionOnboardingData(
+                paths,
+                dashboardRuntime.repo,
+                dashboard.reminder.error == null,
+                Number.POSITIVE_INFINITY,
+                selectedDates
+              );
+            }
+            return dashboard;
+          } finally {
+            dashboardRuntime.close();
+          }
+        };
+
         const server = await startTodayDashboardServer({
-          load: async (selectedDates) => loadDashboard(selectedDates),
+          load: async (selectedDates) => loadInteractiveDashboard(selectedDates),
           startFromNow: async () => {
-            setLocalSessionBaselineToNow(repo);
+            const baselineRuntime = createRuntime(paths, env, {
+              persistBaselineIfMissing: false
+            });
+            try {
+              setLocalSessionBaselineToNow(baselineRuntime.repo);
+            } finally {
+              baselineRuntime.close();
+            }
           },
           importHistory: async (selectedDates) => {
             const dates = [...new Set(selectedDates)].sort();
@@ -609,7 +642,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
-      ensureLocalSessionBaseline(repo, date);
+      if (!paths.useJsonInput) {
+        ensureLocalSessionBaseline(repo, date);
+      }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "run daily");
       }
@@ -767,7 +802,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       }
     );
   } finally {
-    runtime?.close();
+    if (!keepRuntimeOpen) {
+      runtime?.close();
+    }
   }
 }
 

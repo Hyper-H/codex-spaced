@@ -68,6 +68,7 @@ test("startTodayDashboardServer handles onboarding actions and selected-day rend
     const selectedHtml = await fetch(`${baseUrl}/?selected=2026-04-08`).then((response) => response.text());
     assert.match(selectedHtml, /Import selected history/);
     assert.match(selectedHtml, /checked/);
+    assert.match(selectedHtml, /formaction="\/actions\/import-history"/);
 
     const startResponse = await fetch(`${baseUrl}/actions/start-from-now`, {
       method: "POST"
@@ -78,7 +79,7 @@ test("startTodayDashboardServer handles onboarding actions and selected-day rend
     const importResponse = await fetch(`${baseUrl}/actions/import-history`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: "selected_dates=2026-04-08"
+      body: "selected=2026-04-08"
     });
     assert.equal(importResponse.status, 200);
     assert.deepEqual(importedSelection, ["2026-04-08"]);

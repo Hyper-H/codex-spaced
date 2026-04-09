@@ -367,3 +367,26 @@ test("import history does not advance the baseline when any selected day is part
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("run daily JSON fallback does not initialize the local-session baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-json-fallback-baseline-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const fixturePath = join(process.cwd(), "data", "fixtures", "codex-export-2026-04-03.json");
+
+  try {
+    await executeCli(
+      ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--input", fixturePath],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
