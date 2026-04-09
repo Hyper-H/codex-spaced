@@ -1,5 +1,5 @@
 import { LocalSessionThreadRecord, ThreadSource, ThreadSourceWithRecords } from "../../core/contracts.js";
-import { Thread, assertValidDate } from "../../core/domain.js";
+import { LocalSessionBaseline, LocalSessionImportState, Thread, assertValidDate } from "../../core/domain.js";
 import { DiscoveryOptions, discoverSessionFilesByDate } from "./session-discovery.js";
 import { normalizeSessionThread } from "./session-normalizer.js";
 import { readSessionFile } from "./session-reader.js";
@@ -7,8 +7,12 @@ import { readSessionFile } from "./session-reader.js";
 export interface LocalSessionSourceOptions extends DiscoveryOptions {
   sessionsRoot: string;
   archivedSessionsRoot?: string;
-  baselineDate?: string | null;
+  baseline?: LocalSessionBaseline | null;
   allowHistory?: boolean;
+  knownStatesByPath?: Map<string, LocalSessionImportState>;
+  cachedThreadsById?: Map<string, Thread>;
+  loadKnownStatesByDate?: (date: string) => LocalSessionImportState[];
+  loadCachedThreadsByDate?: (date: string) => Thread[];
 }
 
 export class LocalSessionThreadSource implements ThreadSourceWithRecords {
@@ -23,8 +27,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     assertValidDate(date);
     if (
       this.options.allowHistory !== true &&
-      this.options.baselineDate &&
-      date < this.options.baselineDate
+      this.options.baseline &&
+      date < this.options.baseline.effectiveFrom
     ) {
       return [];
     }
@@ -39,11 +43,42 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       date,
       this.options
     );
+    const knownStatesByPath = this.options.loadKnownStatesByDate
+      ? new Map(this.options.loadKnownStatesByDate(date).map((state) => [state.sessionPath, state]))
+      : this.options.knownStatesByPath;
+    const cachedThreadsById = this.options.loadCachedThreadsByDate
+      ? new Map(this.options.loadCachedThreadsByDate(date).map((thread) => [thread.threadId, thread]))
+      : this.options.cachedThreadsById;
     const selectedFiles = typeof limit === "number" ? files.slice(0, limit) : files;
     const records = await Promise.all(selectedFiles.map(async (file) => {
+      const knownState = knownStatesByPath?.get(file.sessionPath);
+      if (
+        knownState &&
+        knownState.fileSize === file.stats.size &&
+        knownState.fileMtimeMs === file.stats.mtimeMs
+      ) {
+        const cachedThread = cachedThreadsById?.get(knownState.threadId);
+        if (cachedThread) {
+          if (!this.shouldIncludeThread(cachedThread)) {
+            return null;
+          }
+          return {
+            thread: cachedThread,
+            sessionId: knownState.sessionId,
+            rootKind: knownState.rootKind,
+            sessionPath: knownState.sessionPath,
+            fileSize: knownState.fileSize,
+            fileMtimeMs: knownState.fileMtimeMs,
+            contentHash: knownState.contentHash
+          } satisfies LocalSessionThreadRecord;
+        }
+      }
       const sessionFile = await readSessionFile(file.sessionPath);
       const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
       if (!thread) {
+        return null;
+      }
+      if (!this.shouldIncludeThread(thread)) {
         return null;
       }
       return {
@@ -58,5 +93,22 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     }));
 
     return records.filter((record): record is LocalSessionThreadRecord => record !== null);
+  }
+
+  private shouldIncludeThread(thread: Thread): boolean {
+    const baseline = this.options.baseline;
+    if (this.options.allowHistory === true || !baseline) {
+      return true;
+    }
+    if (thread.date > baseline.effectiveFrom) {
+      return true;
+    }
+    if (thread.date < baseline.effectiveFrom) {
+      return false;
+    }
+    if (baseline.mode !== "start_from_now" || !baseline.cutoffCreatedAt) {
+      return true;
+    }
+    return thread.createdAt >= baseline.cutoffCreatedAt;
   }
 }

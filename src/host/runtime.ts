@@ -7,6 +7,7 @@ import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source
 import { NotionAdapter, getNotionConfigFromEnv } from "../adapters/notion/client.js";
 import { openDatabase } from "../adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
+import { LocalSessionBaseline } from "../core/domain.js";
 import { localCalendarDate } from "../core/time.js";
 import { RecallApp } from "./app.js";
 import { homedir } from "node:os";
@@ -34,22 +35,26 @@ function resolveLocalSessionBaseline(
   repo: SqliteRepository,
   options: RuntimeSourceOptions = {},
   persistIfMissing = true
-): string | null {
+): LocalSessionBaseline | null {
   if (options.allowHistory) {
-    return options.baselineDate ?? null;
+    return options.baselineDate
+      ? createStartFromNowBaseline(options.baselineDate, `${options.baselineDate}T00:00:00.000Z`)
+      : null;
   }
   if (options.baselineDate) {
-    return options.baselineDate;
+    return createStartFromNowBaseline(options.baselineDate, `${options.baselineDate}T00:00:00.000Z`);
   }
   const existing = repo.getLocalSessionBaseline();
   if (existing) {
-    return existing.effectiveFrom;
+    return existing;
   }
   const baselineDate = localCalendarDate();
   if (persistIfMissing) {
-    repo.setLocalSessionBaseline(createStartFromNowBaseline(baselineDate));
+    const baseline = createStartFromNowBaseline(baselineDate);
+    repo.setLocalSessionBaseline(baseline);
+    return baseline;
   }
-  return baselineDate;
+  return createStartFromNowBaseline(baselineDate);
 }
 
 function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options: RuntimeSourceOptions = {}) {
@@ -57,11 +62,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     return new JsonThreadSource(paths.inputPath);
   }
 
+  const baseline = resolveLocalSessionBaseline(repo, options, options.persistBaselineIfMissing !== false);
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,
-    baselineDate: resolveLocalSessionBaseline(repo, options, options.persistBaselineIfMissing !== false),
-    allowHistory: options.allowHistory === true
+    baseline,
+    allowHistory: options.allowHistory === true,
+    loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
+    loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
   });
 }
 

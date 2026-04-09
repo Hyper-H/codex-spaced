@@ -21,6 +21,7 @@ export function createStartFromNowBaseline(date: string, setAt = nowIso()): Loca
   return {
     mode: "start_from_now",
     effectiveFrom: date,
+    cutoffCreatedAt: setAt,
     setAt
   };
 }
@@ -29,6 +30,7 @@ export function createHistoryImportBaseline(date: string, setAt = nowIso()): Loc
   return {
     mode: "history_import",
     effectiveFrom: date,
+    cutoffCreatedAt: null,
     setAt
   };
 }

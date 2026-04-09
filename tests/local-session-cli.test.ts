@@ -32,6 +32,7 @@ test("SqliteRepository persists local session baseline and import state", async 
     repo.setLocalSessionBaseline({
       mode: "start_from_now",
       effectiveFrom: "2026-04-09",
+      cutoffCreatedAt: "2026-04-09T00:00:00.000Z",
       setAt: "2026-04-09T00:00:00.000Z"
     });
     repo.saveLocalSessionImportStates([
@@ -91,6 +92,36 @@ test("import history dry-run previews local session estimates without JSON input
   }
 });
 
+test("import history dry-run reflects cross-day card dedupe in aggregate estimates", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-dedupe-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+
+  try {
+    for (const date of ["2026-04-07", "2026-04-08"]) {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47${date.endsWith("7") ? "a" : "b"}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${date.endsWith("7") ? "a" : "b"}` } }),
+          line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "I am building a local-first CLI. Should I keep state in JSON files or use SQLite?" } }),
+          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Use SQLite as the system of record and keep JSON for fixtures or exports only.\nLearned:\n- SQLite simplifies idempotent writes, dedupe, and queryable state for repeatable automation.\n- JSON exports are useful for fixtures and debugging, but become brittle as workflow state grows.\nReview:\nQ: Why is SQLite a better system of record than plain JSON for this workflow?\nA: SQLite makes dedupe, retries, scheduling queries, and incremental processing much easier to manage safely.\nTags: sqlite, cli, architecture" }] } })
+        ].join("")
+      );
+    }
+
+    const result = await executeCli(
+      ["import", "history", "--from", "2026-04-07", "--to", "2026-04-08", "--dry-run", "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { total_estimated_cards: number };
+
+    assert.equal(result.total_estimated_cards, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today renders onboarding when local-session baseline is not initialized", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -122,6 +153,9 @@ test("dashboard today renders onboarding when local-session baseline is not init
     const html = await readFile(result.snapshot_path, "utf8");
     assert.match(html, /Codex Recall Setup/);
     assert.match(html, /Import local Codex sessions/i);
+    assert.match(html, /Start from now/);
+    assert.match(html, /Import selected history/);
+    assert.match(html, /Recent 7 days/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

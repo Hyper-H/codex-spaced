@@ -19,16 +19,39 @@ function renderList(items: string[]): string {
 export function renderTodayDashboardPage(data: TodayDashboardData): string {
   if (data.onboarding) {
     const onboarding = data.onboarding;
+    const selectedDates = new Set(onboarding.selectedDates);
     const daysMarkup = onboarding.historyDays.length === 0
       ? `<p class="empty">No stable history days are available yet.</p>`
-      : `<div class="card-grid">${onboarding.historyDays.map((day) => `
-          <article class="card">
-            <p class="eyebrow">${escapeHtml(day.date)}</p>
-            <h3>${day.threadCount} thread(s)</h3>
-            <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
-            <p>Estimated cards: ${day.estimatedCards}</p>
-          </article>
-        `).join("")}</div>`;
+      : `<form method="GET" action="/" class="selection-form">
+          <div class="toolbar">
+            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 7).map((day) => day.date).join(","))}">Recent 7 days</button>
+            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 30).map((day) => day.date).join(","))}">Recent 30 days</button>
+            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.map((day) => day.date).join(","))}">Select all</button>
+            <button type="submit" name="selected" value="">Clear all</button>
+          </div>
+          <div class="card-grid">${onboarding.historyDays.map((day) => `
+            <label class="card selectable">
+              <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
+              <p class="eyebrow">${escapeHtml(day.date)}</p>
+              <h3>${day.threadCount} thread(s)</h3>
+              <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
+              <p>Estimated cards: ${day.estimatedCards}</p>
+            </label>
+          `).join("")}</div>
+          <div class="toolbar" style="margin-top:16px;">
+            <button type="submit">Update preview</button>
+          </div>
+        </form>`;
+
+    const previewMarkup = onboarding.preview
+      ? `<div class="stats">
+          <div class="stat"><strong>${onboarding.preview.totalDays}</strong><span>Selected days</span></div>
+          <div class="stat"><strong>${onboarding.preview.totalThreads}</strong><span>Selected threads</span></div>
+          <div class="stat"><strong>${onboarding.preview.totalEstimatedCards}</strong><span>Estimated persisted cards</span></div>
+        </div>`
+      : `<p class="empty">Select one or more days to preview import totals.</p>`;
+
+    const selectedValue = escapeHtml(onboarding.selectedDates.join(","));
 
     return `<!doctype html>
 <html lang="en">
@@ -77,6 +100,18 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
         border: 1px solid var(--line);
         padding: 16px;
       }
+      .card.selectable { display: block; cursor: pointer; }
+      .card.selectable input { margin-bottom: 10px; }
+      .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+      button {
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 16px;
+        background: #fff7ed;
+        color: var(--ink);
+        font-weight: 600;
+        cursor: pointer;
+      }
       code {
         display: block;
         margin-top: 10px;
@@ -94,14 +129,24 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
         <h1>Import local Codex sessions</h1>
         <p>This workspace has not completed local-session setup yet.</p>
         <p class="muted">Detected sessions: ${onboarding.sessionsDetected ? "yes" : "no"} · archived: ${onboarding.archivedSessionsDetected ? "yes" : "no"} · Anki: ${onboarding.ankiAvailable ? "available" : "not detected"}</p>
-        <p class="muted">To start from now, set the baseline to ${escapeHtml(onboarding.startFromNowDate)}. To import history, preview the dates below and run an explicit import command.</p>
-        <code>npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run</code>
-        <code>npm run cli -- import local --date ${escapeHtml(onboarding.startFromNowDate)}</code>
-        <code>npm run cli -- refresh today</code>
+        <p class="muted">Choose whether to start from now or import selected history days directly inside this dashboard.</p>
+        <div class="toolbar">
+          <form method="POST" action="/actions/start-from-now">
+            <button type="submit">Start from now</button>
+          </form>
+          <form method="POST" action="/actions/refresh-today">
+            <button type="submit">Refresh today</button>
+          </form>
+        </div>
       </section>
       <section class="panel">
         <h2>History Estimate</h2>
+        ${previewMarkup}
         ${daysMarkup}
+        <form method="POST" action="/actions/import-history" class="toolbar" style="margin-top:18px;">
+          <input type="hidden" name="selected_dates" value="${selectedValue}" />
+          <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
+        </form>
       </section>
     </main>
   </body>

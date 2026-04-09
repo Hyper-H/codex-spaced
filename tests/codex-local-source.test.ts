@@ -124,3 +124,97 @@ test("isStableSessionFile rejects empty files even when old enough", async () =>
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("LocalSessionThreadSource excludes same-day sessions that are older than the start-from-now cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "old session" } })
+      ].join("")
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T15-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T15:00:00.000Z", payload: { type: "user_message", message: "new session" } })
+      ].join("")
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      baseline: {
+        mode: "start_from_now",
+        effectiveFrom: date,
+        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
+        setAt: "2026-04-08T12:00:00.000Z"
+      }
+    });
+    const threads = await source.collectByDate(date);
+
+    assert.deepEqual(threads.map((thread) => thread.threadId), ["019cecd5-ae16-7113-98d3-add9f999a47b"]);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("LocalSessionThreadSource reuses cached threads when file metadata is unchanged", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const filePath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      "{ bad json }\n"
+    );
+    const stats = await import("node:fs/promises").then(({ stat }) => stat(filePath));
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      knownStatesByPath: new Map([[
+        filePath,
+        {
+          sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          rootKind: "sessions",
+          sessionPath: filePath,
+          date,
+          fileSize: stats.size,
+          fileMtimeMs: stats.mtimeMs,
+          contentHash: "cached",
+          firstSeenAt: "2026-04-08T09:00:00.000Z",
+          lastSeenAt: "2026-04-08T09:00:00.000Z",
+          importedAt: "2026-04-08T09:00:00.000Z"
+        }
+      ]]),
+      cachedThreadsById: new Map([[
+        "019cecd5-ae16-7113-98d3-add9f999a47a",
+        {
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          title: "Cached thread",
+          createdAt: "2026-04-08T09:00:00.000Z",
+          date,
+          source: "codex-local-session",
+          messages: [{ role: "user", content: "cached" }]
+        }
+      ]])
+    });
+
+    const threads = await source.collectByDate(date);
+    assert.equal(threads.length, 1);
+    assert.equal(threads[0]?.title, "Cached thread");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

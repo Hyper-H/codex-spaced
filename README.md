@@ -231,6 +231,7 @@ npm run cli -- cards generate --date YYYY-MM-DD
 npm run cli -- anki sync --date YYYY-MM-DD
 npm run cli -- review remind --date YYYY-MM-DD
 npm run cli -- dashboard today --date YYYY-MM-DD --output-dir <path>
+npm run cli -- dashboard today --date YYYY-MM-DD --serve
 npm run cli -- notion sync --date YYYY-MM-DD
 npm run cli -- run daily --date YYYY-MM-DD
 npm run cli -- import local --date YYYY-MM-DD
@@ -260,6 +261,12 @@ Generate a local dashboard snapshot:
 
 ```powershell
 npm run dashboard:today -- --date 2026-04-04 --db .\data\cache\codex-recall.db --output-dir .\data
+```
+
+Start the interactive local dashboard server:
+
+```powershell
+npm run cli -- dashboard today --date 2026-04-04 --serve
 ```
 
 Import one local day explicitly:

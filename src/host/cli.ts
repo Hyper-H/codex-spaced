@@ -17,12 +17,13 @@ import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { localCalendarDate } from "../core/time.js";
-import { writeTodayDashboardSnapshot } from "./dashboard/server.js";
+import { startTodayDashboardServer, writeTodayDashboardSnapshot } from "./dashboard/server.js";
 import {
   buildLocalSessionOnboardingData,
   ensureLocalSessionBaseline,
   enumerateDates,
   previewLocalSessionHistory,
+  setLocalSessionBaselineToNow,
   updateHistoryImportBaseline
 } from "./local-session.js";
 
@@ -38,7 +39,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "cards generate": ["date", "db", "output-dir", "dry-run", "debug", "force", "sessions-root", "archived-sessions-root"],
   "anki sync": ["date", "db", "output-dir", "dry-run", "debug", "sessions-root", "archived-sessions-root"],
   "review remind": ["date", "db", "debug", "limit", "sessions-root", "archived-sessions-root"],
-  "dashboard today": ["date", "db", "output-dir", "debug", "limit", "sessions-root", "archived-sessions-root"],
+  "dashboard today": ["date", "db", "output-dir", "debug", "limit", "serve", "sessions-root", "archived-sessions-root"],
   "notion sync": ["date", "db", "output-dir", "dry-run", "debug", "sessions-root", "archived-sessions-root"],
   "run daily": ["date", "input", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
   "run review": ["date", "db", "debug", "limit", "sessions-root", "archived-sessions-root"],
@@ -46,7 +47,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   "import history": ["from", "to", "db", "output-dir", "dry-run", "debug", "force", "limit", "sessions-root", "archived-sessions-root"],
   "refresh today": ["db", "output-dir", "dry-run", "debug", "limit", "sessions-root", "archived-sessions-root"]
 };
-const BOOLEAN_FLAGS = new Set(["dry-run", "debug", "force"]);
+const BOOLEAN_FLAGS = new Set(["dry-run", "debug", "force", "serve"]);
 const VALUE_FLAGS = new Set(["date", "from", "to", "input", "db", "output-dir", "limit", "sessions-root", "archived-sessions-root"]);
 
 const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
@@ -235,7 +236,14 @@ function createPreviewSource(
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,
-    baselineDate: options.allowHistory ? null : localCalendarDate(),
+    baseline: options.allowHistory
+      ? null
+      : {
+          mode: "start_from_now",
+          effectiveFrom: localCalendarDate(),
+          cutoffCreatedAt: `${localCalendarDate()}T00:00:00.000Z`,
+          setAt: `${localCalendarDate()}T00:00:00.000Z`
+        },
     allowHistory: options.allowHistory === true
   });
 }
@@ -477,15 +485,81 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "dashboard today") {
       stage = "dashboard";
-      const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
-      if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
-        dashboard.onboarding = await buildLocalSessionOnboardingData(
-          paths,
-          repo,
-          dashboard.reminder.error == null,
-          Math.max(pipelineOptions.limit ?? 30, 30)
-        );
+      const loadDashboard = async (selectedDates: string[] = []) => {
+        const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
+        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
+          dashboard.onboarding = await buildLocalSessionOnboardingData(
+            paths,
+            repo,
+            dashboard.reminder.error == null,
+            Math.max(pipelineOptions.limit ?? 30, 30),
+            selectedDates
+          );
+        }
+        return dashboard;
+      };
+      if (booleanFlag(parsed.flags, "serve")) {
+        const server = await startTodayDashboardServer({
+          load: async (selectedDates) => loadDashboard(selectedDates),
+          startFromNow: async () => {
+            setLocalSessionBaselineToNow(repo);
+          },
+          importHistory: async (selectedDates) => {
+            const dates = [...new Set(selectedDates)].sort();
+            if (dates.length === 0) {
+              return;
+            }
+            const actionRuntime = createRuntime(paths, env, {
+              allowHistory: true,
+              persistBaselineIfMissing: false
+            });
+            try {
+              for (const selectedDate of dates) {
+                const result = await actionRuntime.app.runDaily({
+                  date: selectedDate,
+                  dryRun: false,
+                  force: false,
+                  debug: false
+                });
+                if (result.ankiSync) {
+                  assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
+                }
+              }
+              updateHistoryImportBaseline(actionRuntime.repo, dates[0]!);
+            } finally {
+              actionRuntime.close();
+            }
+          },
+          refreshToday: async () => {
+            const actionRuntime = createRuntime(paths, env, {
+              allowHistory: true,
+              persistBaselineIfMissing: false
+            });
+            try {
+              ensureLocalSessionBaseline(actionRuntime.repo, date);
+              const result = await actionRuntime.app.runDaily({
+                date,
+                dryRun: false,
+                force: true,
+                debug: false
+              });
+              if (result.ankiSync) {
+                assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
+              }
+            } finally {
+              actionRuntime.close();
+            }
+          }
+        });
+        return withDebug({
+          server_url: `http://127.0.0.1:${server.port}`,
+          mode: "interactive_dashboard"
+        }, debugEnabled, {
+          ...resolvedDebugMeta,
+          interactive_server_port: server.port
+        });
       }
+      const dashboard = await loadDashboard();
       const snapshotPath = await writeTodayDashboardSnapshot(paths.outputDir, dashboard);
       return withDebug({
         ...serializeTodayDashboard(dashboard),

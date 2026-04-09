@@ -27,6 +27,7 @@ export interface Thread {
 export interface LocalSessionBaseline {
   mode: "start_from_now" | "history_import";
   effectiveFrom: string;
+  cutoffCreatedAt: string | null;
   setAt: string;
 }
 
@@ -156,6 +157,13 @@ export interface LocalSessionOnboardingData {
   archivedSessionsDetected: boolean;
   ankiAvailable: boolean;
   historyDays: LocalSessionEstimateDay[];
+  selectedDates: string[];
+  preview: {
+    totalDays: number;
+    totalThreads: number;
+    totalEstimatedLearningPoints: number;
+    totalEstimatedCards: number;
+  } | null;
   startFromNowDate: string;
 }
 

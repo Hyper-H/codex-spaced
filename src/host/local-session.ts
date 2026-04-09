@@ -1,5 +1,7 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
   LocalSessionBaseline,
   LocalSessionEstimateDay,
@@ -7,12 +9,20 @@ import {
   assertValidDate,
   nowIso
 } from "../core/domain.js";
-import { LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
-import { previewDailyPipeline } from "../core/pipeline.js";
+import { ArtifactWriter, LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
+import { previewDailyPipeline, runDailyPipeline } from "../core/pipeline.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { createHistoryImportBaseline, createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
 import { RuntimePaths } from "./runtime.js";
 import { localCalendarDate } from "../core/time.js";
+import { openDatabase } from "../adapters/storage/sqlite/database.js";
+import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
+
+class NullWriter implements ArtifactWriter {
+  async write(): Promise<void> {
+    return;
+  }
+}
 
 function addDays(date: string, delta: number): string {
   assertValidDate(date);
@@ -35,11 +45,11 @@ export function enumerateDates(from: string, to: string): string[] {
   return dates;
 }
 
-function createLocalSessionSource(paths: RuntimePaths, baselineDate: string | null, allowHistory: boolean) {
+function createLocalSessionSource(paths: RuntimePaths, baseline: LocalSessionBaseline | null, allowHistory: boolean) {
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,
-    baselineDate,
+    baseline,
     allowHistory
   });
 }
@@ -59,26 +69,57 @@ export async function previewLocalSessionHistory(
   to: string,
   limit?: number
 ): Promise<LocalSessionHistoryPreviewResult> {
-  const source = createLocalSessionSource(paths, null, true);
-  const dates = enumerateDates(from, to);
-  const days: LocalSessionEstimateDay[] = [];
+  return previewLocalSessionDates(paths, enumerateDates(from, to), limit);
+}
 
-  for (const date of dates) {
-    const preview = await previewDailyPipeline(source, {
-      date,
-      ...(typeof limit === "number" ? { limit } : {})
-    });
-    days.push(toEstimateDay(date, preview));
+export async function previewLocalSessionDates(
+  paths: RuntimePaths,
+  dates: string[],
+  limit?: number
+): Promise<LocalSessionHistoryPreviewResult> {
+  const normalizedDates = [...dates].sort();
+  const source = createLocalSessionSource(paths, null, true);
+  const days: LocalSessionEstimateDay[] = [];
+  const uniqueCardIds = new Set<string>();
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-"));
+  const dbPath = join(workspace, "preview.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new NullWriter();
+
+  try {
+    for (const date of normalizedDates) {
+      const preview = await runDailyPipeline(source, repo, writer, {
+        date,
+        dryRun: false,
+        force: false,
+        debug: false,
+        ...(typeof limit === "number" ? { limit } : {})
+      });
+      const touchedCards = repo.listCardsTouchedOnDate(date);
+      for (const card of touchedCards) {
+        uniqueCardIds.add(card.cardId);
+      }
+      days.push({
+        date,
+        threadCount: preview.threads.length,
+        estimatedLearningPoints: preview.extractions.reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
+        estimatedCards: touchedCards.length
+      });
+    }
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
   }
 
   return {
-    from,
-    to,
+    from: normalizedDates[0] ?? "",
+    to: normalizedDates[normalizedDates.length - 1] ?? "",
     days,
     totalDays: days.length,
     totalThreads: days.reduce((total, day) => total + day.threadCount, 0),
     totalEstimatedLearningPoints: days.reduce((total, day) => total + day.estimatedLearningPoints, 0),
-    totalEstimatedCards: days.reduce((total, day) => total + day.estimatedCards, 0),
+    totalEstimatedCards: uniqueCardIds.size,
     generatedAt: nowIso()
   };
 }
@@ -122,7 +163,8 @@ export async function buildLocalSessionOnboardingData(
   paths: RuntimePaths,
   repo: RecallRepository,
   ankiAvailable: boolean,
-  historyWindowDays = 30
+  historyWindowDays = 30,
+  selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
   const availableDates = mergeAvailableDates(paths, historyWindowDays);
   const historyDays: LocalSessionEstimateDay[] = [];
@@ -136,6 +178,11 @@ export async function buildLocalSessionOnboardingData(
     historyDays.sort((left, right) => right.date.localeCompare(left.date));
   }
 
+  const uniqueSelectedDates = [...new Set(selectedDates)].sort();
+  const preview = uniqueSelectedDates.length > 0
+    ? await previewLocalSessionDates(paths, uniqueSelectedDates)
+    : null;
+
   return {
     mode: "local_session_onboarding",
     baseline: repo.getLocalSessionBaseline(),
@@ -143,6 +190,15 @@ export async function buildLocalSessionOnboardingData(
     archivedSessionsDetected: existsSync(paths.archivedSessionsRoot),
     ankiAvailable,
     historyDays,
+    selectedDates: uniqueSelectedDates,
+    preview: preview
+      ? {
+          totalDays: preview.totalDays,
+          totalThreads: preview.totalThreads,
+          totalEstimatedLearningPoints: preview.totalEstimatedLearningPoints,
+          totalEstimatedCards: preview.totalEstimatedCards
+        }
+      : null,
     startFromNowDate: localCalendarDate()
   };
 }
@@ -153,6 +209,12 @@ export function ensureLocalSessionBaseline(repo: RecallRepository, date = localC
     return existing;
   }
   const baseline = createStartFromNowBaseline(date);
+  repo.setLocalSessionBaseline(baseline);
+  return baseline;
+}
+
+export function setLocalSessionBaselineToNow(repo: RecallRepository, now = nowIso()): LocalSessionBaseline {
+  const baseline = createStartFromNowBaseline(now.slice(0, 10), now);
   repo.setLocalSessionBaseline(baseline);
   return baseline;
 }

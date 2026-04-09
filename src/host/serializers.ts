@@ -173,6 +173,7 @@ export function serializeLocalSessionOnboarding(data: LocalSessionOnboardingData
       ? {
           mode: data.baseline.mode,
           effective_from: data.baseline.effectiveFrom,
+          cutoff_created_at: data.baseline.cutoffCreatedAt,
           set_at: data.baseline.setAt
         }
       : null,
@@ -180,6 +181,15 @@ export function serializeLocalSessionOnboarding(data: LocalSessionOnboardingData
     archived_sessions_detected: data.archivedSessionsDetected,
     anki_available: data.ankiAvailable,
     history_days: data.historyDays.map(serializeLocalSessionEstimateDay),
+    selected_dates: data.selectedDates,
+    preview: data.preview
+      ? {
+          total_days: data.preview.totalDays,
+          total_threads: data.preview.totalThreads,
+          total_estimated_learning_points: data.preview.totalEstimatedLearningPoints,
+          total_estimated_cards: data.preview.totalEstimatedCards
+        }
+      : null,
     start_from_now_date: data.startFromNowDate
   };
 }
