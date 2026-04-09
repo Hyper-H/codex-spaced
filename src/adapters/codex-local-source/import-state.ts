@@ -26,11 +26,11 @@ export function createStartFromNowBaseline(date: string, setAt = nowIso()): Loca
   };
 }
 
-export function createHistoryImportBaseline(date: string, setAt = nowIso()): LocalSessionBaseline {
+export function createHistoryImportBaseline(date: string, setAt = nowIso(), cutoffCreatedAt: string | null = null): LocalSessionBaseline {
   return {
     mode: "history_import",
     effectiveFrom: date,
-    cutoffCreatedAt: null,
+    cutoffCreatedAt,
     setAt
   };
 }

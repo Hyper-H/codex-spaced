@@ -1,5 +1,6 @@
 import { LocalSessionThreadRecord, ThreadSource, ThreadSourceWithRecords } from "../../core/contracts.js";
 import { LocalSessionBaseline, LocalSessionImportState, Thread, assertValidDate } from "../../core/domain.js";
+import { localCalendarDate } from "../../core/time.js";
 import { DiscoveryOptions, discoverSessionFilesByDate } from "./session-discovery.js";
 import { isStableSessionFile } from "./file-stability.js";
 import { normalizeSessionThread } from "./session-normalizer.js";
@@ -122,13 +123,14 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     if (this.options.allowHistory === true || !baseline) {
       return true;
     }
-    if (thread.date > baseline.effectiveFrom) {
-      return true;
-    }
     if (thread.date < baseline.effectiveFrom) {
       return false;
     }
-    if (baseline.mode !== "start_from_now" || !baseline.cutoffCreatedAt) {
+    if (!baseline.cutoffCreatedAt) {
+      return true;
+    }
+    const cutoffDate = localCalendarDate(new Date(baseline.cutoffCreatedAt));
+    if (thread.date !== cutoffDate) {
       return true;
     }
     return thread.createdAt >= baseline.cutoffCreatedAt;

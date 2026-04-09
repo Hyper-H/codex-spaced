@@ -161,6 +161,53 @@ test("dashboard today renders onboarding when local-session baseline is not init
   }
 });
 
+test("dashboard today still renders onboarding when legacy learning data exists without a local-session baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveDailySummary({
+      date,
+      title: `Daily Learning Log - ${date}`,
+      summary: "Legacy JSON-based learning data exists.",
+      topics: ["migration"],
+      keyLearnings: ["Need to choose a local-session baseline."],
+      problemsSolved: [],
+      weakPoints: [],
+      reviewSuggestions: [],
+      threadsCount: 1,
+      generatedAt: `${date}T00:00:00.000Z`
+    });
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "How should migration onboarding work?" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Show setup choices even when legacy data already exists." }] } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string } | null };
+
+    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding omits days that only have unstable local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -277,6 +324,63 @@ test("unstable local sessions do not cause previously imported threads to disapp
   }
 });
 
+test("moving an imported session to archived_sessions preserves import state and thread retention", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-archive-move-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+
+  try {
+    const sessionPath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "Archive this session safely." } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Persist the archived path even when the content does not change.\nLearned:\n- Archive moves should not look like deletions.\nReview:\nQ: Why should archive moves update import state?\nA: Because the same session still exists; only its root path changed.\nTags: archive, state" }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const archivedDir = join(archivedRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await import("node:fs/promises").then(({ mkdir, rename }) => mkdir(archivedDir, { recursive: true }).then(() => rename(sessionPath, join(archivedDir, fileName))));
+    const archivedPath = join(archivedDir, fileName);
+    const stableTime = new Date(Date.now() - 180_000);
+    await utimes(archivedPath, stableTime, stableTime);
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    await utimes(archivedPath, new Date(), new Date());
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(result.threads_collected, 0);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+      assert.equal(repo.listLocalSessionImportStatesByDate(date)[0]?.sessionPath, archivedPath);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("import local does not advance the baseline when the day is only partially refreshed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-import-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -362,6 +466,68 @@ test("import history does not advance the baseline when any selected day is part
       assert.equal(repo.getLocalSessionBaseline(), null);
     } finally {
       db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("importing older history preserves the original same-day start-from-now cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const today = new Date().toISOString().slice(0, 10);
+  const historyDate = "2026-04-07";
+  const cutoffCreatedAt = `${today}T12:00:00.000Z`;
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: today,
+      cutoffCreatedAt,
+      setAt: cutoffCreatedAt
+    });
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      historyDate,
+      "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-07T09:00:00.000Z", payload: { type: "user_message", message: "Import this older history day." } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      today,
+      `rollout-${today}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: `${today}T09:00:00.000Z`, payload: { type: "user_message", message: "This same-day session predates the cutoff." } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "history", "--from", historyDate, "--to", historyDate, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const refreshResult = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const refreshedDb = openDatabase(dbPath);
+    try {
+      const refreshedRepo = new SqliteRepository(refreshedDb);
+      assert.equal(refreshResult.threads_collected, 0);
+      assert.equal(refreshedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, cutoffCreatedAt);
+    } finally {
+      refreshedDb.close();
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });

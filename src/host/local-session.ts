@@ -258,12 +258,18 @@ export function setLocalSessionBaselineToNow(repo: RecallRepository, now = nowIs
   return baseline;
 }
 
-export function updateHistoryImportBaseline(repo: RecallRepository, fromDate: string): LocalSessionBaseline {
+export function updateHistoryImportBaseline(
+  repo: RecallRepository,
+  fromDate: string,
+  toDate = fromDate
+): LocalSessionBaseline {
   const existing = repo.getLocalSessionBaseline();
   if (existing && existing.effectiveFrom <= fromDate) {
     return existing;
   }
-  const baseline = createHistoryImportBaseline(fromDate);
+  const cutoffDate = existing?.cutoffCreatedAt ? localCalendarDate(new Date(existing.cutoffCreatedAt)) : null;
+  const preserveCutoff = cutoffDate !== null && !(fromDate <= cutoffDate && toDate >= cutoffDate);
+  const baseline = createHistoryImportBaseline(fromDate, nowIso(), preserveCutoff ? existing?.cutoffCreatedAt ?? null : null);
   repo.setLocalSessionBaseline(baseline);
   return baseline;
 }

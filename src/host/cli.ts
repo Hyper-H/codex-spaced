@@ -488,7 +488,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "dashboard";
       const loadDashboard = async (selectedDates: string[] = []) => {
         const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
-        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null && !repo.hasLearningData()) {
+        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
           dashboard.onboarding = await buildLocalSessionOnboardingData(
             paths,
             repo,
@@ -510,7 +510,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           });
           try {
             const dashboard = await dashboardRuntime.app.todayDashboard(date, pipelineOptions.limit);
-            if (!paths.useJsonInput && dashboardRuntime.repo.getLocalSessionBaseline() === null && !dashboardRuntime.repo.hasLearningData()) {
+            if (!paths.useJsonInput && dashboardRuntime.repo.getLocalSessionBaseline() === null) {
               dashboard.onboarding = await buildLocalSessionOnboardingData(
                 paths,
                 dashboardRuntime.repo,
@@ -558,7 +558,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                   assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
                 }
               }
-              updateHistoryImportBaseline(actionRuntime.repo, dates[0]!);
+              updateHistoryImportBaseline(actionRuntime.repo, dates[0]!, dates[dates.length - 1]!);
             } finally {
               actionRuntime.close();
             }
@@ -677,7 +677,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "import local";
       const result = await app.runDaily(pipelineOptions);
       if (!result.partialRefresh) {
-        updateHistoryImportBaseline(repo, date);
+        updateHistoryImportBaseline(repo, date, date);
       }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "import local");
@@ -728,7 +728,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         });
       }
       if (!hasPartialRefresh) {
-        updateHistoryImportBaseline(repo, from!);
+        updateHistoryImportBaseline(repo, from!, to!);
       }
       return withDebug({
         from: from,
