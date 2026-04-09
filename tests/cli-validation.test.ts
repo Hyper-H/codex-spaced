@@ -198,7 +198,7 @@ test("executeCli emits structured debug diagnostics", async () => {
   const dbPath = join(workspace, "test.db");
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
-  const date = localCalendarDate();
+  const date = localCalendarDate(new Date(Date.now() + 86_400_000));
 
   try {
     await writeStableLocalSession(

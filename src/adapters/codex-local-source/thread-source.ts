@@ -54,8 +54,7 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const cachedThreadsById = this.options.loadCachedThreadsByDate
       ? new Map(this.options.loadCachedThreadsByDate(date).map((thread) => [thread.threadId, thread]))
       : this.options.cachedThreadsById;
-    const selectedFiles = typeof limit === "number" ? files.slice(0, limit) : files;
-    const records = await Promise.all(selectedFiles.map(async (file) => {
+    const records = await Promise.all(files.map(async (file) => {
       const stable = isStableSessionFile(file.stats, this.options);
       const knownState = knownStatesByPath?.get(file.sessionPath);
       const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;

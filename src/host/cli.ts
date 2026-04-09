@@ -268,6 +268,21 @@ function help(): string {
   ].join("\n");
 }
 
+function shouldPersistLocalSessionBaseline(
+  command: string,
+  useJsonInput: boolean,
+  dryRun: boolean
+): boolean {
+  if (useJsonInput || dryRun) {
+    return false;
+  }
+
+  return command === "run daily" ||
+    command === "import local" ||
+    command === "import history" ||
+    command === "refresh today";
+}
+
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
   const parsed = parseArgs(argv);
   if (parsed.positional.length === 0 || parsed.positional[0] === "help") {
@@ -412,7 +427,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     runtime = createRuntime(paths, env, {
       allowHistory: isHistoryCommand || command === "import local",
-      persistBaselineIfMissing: command !== "dashboard today" && !pipelineOptions.dryRun
+      persistBaselineIfMissing: shouldPersistLocalSessionBaseline(command, paths.useJsonInput, pipelineOptions.dryRun)
     });
     const app = runtime.app;
     const repo = runtime.repo;

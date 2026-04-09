@@ -84,8 +84,12 @@ export async function collectThreads(
     ? candidateThreads.slice(0, options.limit)
     : candidateThreads;
   const selectedThreadIds = new Set(threads.map((thread) => thread.threadId));
+  const candidateThreadIds = new Set(candidateThreads.map((thread) => thread.threadId));
   const selectedRecords = allRecords
     ? allRecords.filter((record) => selectedThreadIds.has(record.thread.threadId))
+    : [];
+  const unchangedRecords = allRecords
+    ? allRecords.filter((record) => !candidateThreadIds.has(record.thread.threadId))
     : [];
   const deferredThreadIds = typeof options.limit === "number"
     ? candidateThreads.slice(options.limit).map((thread) => thread.threadId)
@@ -97,8 +101,11 @@ export async function collectThreads(
   if (!options.dryRun) {
     repo.invalidateThreads(deferredThreadIds);
     repo.upsertThreads(threads);
-    if (allRecords && allRecords.length > 0) {
-      repo.saveLocalSessionImportStates(buildLocalSessionImportStates(allRecords));
+    if (selectedRecords.length > 0 || unchangedRecords.length > 0) {
+      repo.saveLocalSessionImportStates(buildLocalSessionImportStates([
+        ...unchangedRecords,
+        ...selectedRecords
+      ]));
     }
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
   }

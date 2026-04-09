@@ -381,6 +381,76 @@ test("moving an imported session to archived_sessions preserves import state and
   }
 });
 
+test("deferred changed local sessions are reparsed on the next full import", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-deferred-reparse-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const updatedSessionId = "019cecd5-ae16-7113-98d3-add9f999a47a";
+
+  try {
+    const updatedPath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-01-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: updatedSessionId } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:01.000Z", payload: { type: "user_message", message: "original content" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    await writeFile(
+      updatedPath,
+      [
+        line({ type: "session_meta", payload: { id: updatedSessionId } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:01.000Z", payload: { type: "user_message", message: "updated content" } })
+      ].join(""),
+      "utf8"
+    );
+    const stableTime = new Date(Date.now() - 180_000);
+    await utimes(updatedPath, stableTime, stableTime);
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "new competing session" } })
+      ].join("")
+    );
+
+    const partial = await executeCli(
+      ["import", "local", "--date", date, "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { partial_refresh: boolean };
+    assert.equal(partial.partial_refresh, true);
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      const updatedThread = repo.listThreadsByDate(date).find((thread) => thread.threadId === updatedSessionId);
+      assert.ok(updatedThread);
+      assert.equal(String(updatedThread?.messages[0]?.content ?? ""), "updated content");
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("import local does not advance the baseline when the day is only partially refreshed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-import-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -552,6 +622,80 @@ test("run daily JSON fallback does not initialize the local-session baseline", a
     } finally {
       db.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("review remind does not initialize the local-session baseline on a fresh database", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-review-baseline-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
+      switch (payload.action) {
+        case "deckNames":
+          return new Response(JSON.stringify({ result: ["Codex Recall"], error: null }), { status: 200 });
+        case "modelNames":
+          return new Response(JSON.stringify({ result: ["Codex Recall Basic"], error: null }), { status: 200 });
+        case "modelFieldNames":
+          return new Response(JSON.stringify({ result: ["Question", "Answer", "Key Points", "Source Thread IDs", "First Learned At", "Canonical Key"], error: null }), { status: 200 });
+        case "findCards":
+          return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+        case "cardsInfo":
+        case "notesInfo":
+          return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+        default:
+          throw new Error(`Unexpected Anki action: ${payload.action}`);
+      }
+    };
+    await executeCli(
+      ["review", "remind", "--date", "2026-04-09", "--db", dbPath],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("local-session dry-run reports partial refresh when limit leaves remaining stable sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dry-run-limit-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+  try {
+    for (const suffix of ["a", "b"]) {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-2026-04-08T09-00-0${suffix === "a" ? "0" : "1"}-019cecd5-ae16-7113-98d3-add9f999a47${suffix}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${suffix}` } }),
+          line({ type: "event_msg", timestamp: `2026-04-08T09:00:0${suffix === "a" ? "0" : "1"}.000Z`, payload: { type: "user_message", message: `dry run ${suffix}` } })
+        ].join("")
+      );
+    }
+
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--dry-run", "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.partial_refresh, true);
+    assert.equal(result.remaining_thread_count, 1);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
