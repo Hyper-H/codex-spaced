@@ -22,13 +22,13 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
     const selectedDates = new Set(onboarding.selectedDates);
     const daysMarkup = onboarding.historyDays.length === 0
       ? `<p class="empty">No stable history days are available yet.</p>`
-      : `<form method="GET" action="/" class="selection-form">
-          <div class="toolbar">
-            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 7).map((day) => day.date).join(","))}">Recent 7 days</button>
-            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 30).map((day) => day.date).join(","))}">Recent 30 days</button>
-            <button type="submit" name="selected" value="${escapeHtml(onboarding.historyDays.map((day) => day.date).join(","))}">Select all</button>
-            <button type="submit" name="selected" value="">Clear all</button>
+      : `<div class="toolbar">
+            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 7).map((day) => day.date).join(","))}" /><button type="submit">Recent 7 days</button></form>
+            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.slice(0, 30).map((day) => day.date).join(","))}" /><button type="submit">Recent 30 days</button></form>
+            <form method="GET" action="/"><input type="hidden" name="selected" value="${escapeHtml(onboarding.historyDays.map((day) => day.date).join(","))}" /><button type="submit">Select all</button></form>
+            <form method="GET" action="/"><button type="submit">Clear all</button></form>
           </div>
+          <form method="GET" action="/" class="selection-form">
           <div class="card-grid">${onboarding.historyDays.map((day) => `
             <label class="card selectable">
               <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
@@ -47,6 +47,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData): string {
       ? `<div class="stats">
           <div class="stat"><strong>${onboarding.preview.totalDays}</strong><span>Selected days</span></div>
           <div class="stat"><strong>${onboarding.preview.totalThreads}</strong><span>Selected threads</span></div>
+          <div class="stat"><strong>${onboarding.preview.totalEstimatedLearningPoints}</strong><span>Learning points</span></div>
           <div class="stat"><strong>${onboarding.preview.totalEstimatedCards}</strong><span>Estimated persisted cards</span></div>
         </div>`
       : `<p class="empty">Select one or more days to preview import totals.</p>`;

@@ -160,3 +160,42 @@ test("dashboard today renders onboarding when local-session baseline is not init
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("refresh today respects the stored same-day start-from-now cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const today = new Date().toISOString().slice(0, 10);
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: today,
+      cutoffCreatedAt: `${today}T12:00:00.000Z`,
+      setAt: `${today}T12:00:00.000Z`
+    });
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      today,
+      `rollout-${today}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${today}T09:00:00.000Z`, payload: { type: "user_message", message: "old same-day session" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    assert.equal(result.threads_collected, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

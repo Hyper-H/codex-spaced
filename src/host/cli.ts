@@ -410,7 +410,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     runtime = createRuntime(paths, env, {
-      allowHistory: isHistoryCommand || command === "import local" || command === "refresh today",
+      allowHistory: isHistoryCommand || command === "import local",
       persistBaselineIfMissing: command !== "dashboard today" && !pipelineOptions.dryRun
     });
     const app = runtime.app;
@@ -492,7 +492,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             paths,
             repo,
             dashboard.reminder.error == null,
-            Math.max(pipelineOptions.limit ?? 30, 30),
+            Number.POSITIVE_INFINITY,
             selectedDates
           );
         }
@@ -531,12 +531,18 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             }
           },
           refreshToday: async () => {
-            const actionRuntime = createRuntime(paths, env, {
-              allowHistory: true,
+            const baselineRuntime = createRuntime(paths, env, {
               persistBaselineIfMissing: false
             });
             try {
-              ensureLocalSessionBaseline(actionRuntime.repo, date);
+              ensureLocalSessionBaseline(baselineRuntime.repo, date);
+            } finally {
+              baselineRuntime.close();
+            }
+            const actionRuntime = createRuntime(paths, env, {
+              persistBaselineIfMissing: false
+            });
+            try {
               const result = await actionRuntime.app.runDaily({
                 date,
                 dryRun: false,
@@ -698,8 +704,16 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     if (command === "refresh today") {
       stage = "refresh today";
-      ensureLocalSessionBaseline(repo, date);
-      const result = await app.runDaily({
+      runtime.close();
+      const baselineRuntime = createRuntime(paths, env, {
+        persistBaselineIfMissing: false
+      });
+      ensureLocalSessionBaseline(baselineRuntime.repo, date);
+      baselineRuntime.close();
+      runtime = createRuntime(paths, env, {
+        persistBaselineIfMissing: false
+      });
+      const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,
         force: true

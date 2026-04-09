@@ -152,18 +152,19 @@ function listDateDirectories(rootPath: string): string[] {
   return [...results].sort().reverse();
 }
 
-function mergeAvailableDates(paths: RuntimePaths, maxDays = 30): string[] {
-  return [...new Set([
+function mergeAvailableDates(paths: RuntimePaths, maxDays = Number.POSITIVE_INFINITY): string[] {
+  const dates = [...new Set([
     ...listDateDirectories(paths.sessionsRoot),
     ...listDateDirectories(paths.archivedSessionsRoot)
-  ])].sort().reverse().slice(0, maxDays);
+  ])].sort().reverse();
+  return Number.isFinite(maxDays) ? dates.slice(0, maxDays) : dates;
 }
 
 export async function buildLocalSessionOnboardingData(
   paths: RuntimePaths,
   repo: RecallRepository,
   ankiAvailable: boolean,
-  historyWindowDays = 30,
+  historyWindowDays = Number.POSITIVE_INFINITY,
   selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
   const availableDates = mergeAvailableDates(paths, historyWindowDays);
@@ -214,7 +215,7 @@ export function ensureLocalSessionBaseline(repo: RecallRepository, date = localC
 }
 
 export function setLocalSessionBaselineToNow(repo: RecallRepository, now = nowIso()): LocalSessionBaseline {
-  const baseline = createStartFromNowBaseline(now.slice(0, 10), now);
+  const baseline = createStartFromNowBaseline(localCalendarDate(new Date(now)), now);
   repo.setLocalSessionBaseline(baseline);
   return baseline;
 }
