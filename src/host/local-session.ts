@@ -294,3 +294,28 @@ export function updateHistoryImportBaseline(
   repo.setLocalSessionBaseline(baseline);
   return baseline;
 }
+
+export function updateHistoryImportBaselineForDates(
+  repo: RecallRepository,
+  dates: string[]
+): LocalSessionBaseline | null {
+  const normalizedDates = [...new Set(dates)].sort();
+  if (normalizedDates.length === 0) {
+    return null;
+  }
+
+  const existing = repo.getLocalSessionBaseline();
+  const earliestSelectedDate = normalizedDates[0]!;
+  const cutoffDate = existing?.cutoffCreatedAt ? localCalendarDate(new Date(existing.cutoffCreatedAt)) : null;
+  const preservesCutoff = cutoffDate !== null && !normalizedDates.includes(cutoffDate);
+  const effectiveFrom = existing && existing.effectiveFrom < earliestSelectedDate
+    ? existing.effectiveFrom
+    : earliestSelectedDate;
+  const baseline = createHistoryImportBaseline(
+    effectiveFrom,
+    nowIso(),
+    preservesCutoff ? existing?.cutoffCreatedAt ?? null : null
+  );
+  repo.setLocalSessionBaseline(baseline);
+  return baseline;
+}

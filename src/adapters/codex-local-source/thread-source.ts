@@ -102,6 +102,11 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const knownStatesByPath = this.options.loadKnownStatesByDate
       ? new Map(this.options.loadKnownStatesByDate(date).map((state) => [state.sessionPath, state]))
       : this.options.knownStatesByPath;
+    const knownStatesBySessionId = this.options.loadKnownStatesByDate
+      ? new Map(this.options.loadKnownStatesByDate(date).map((state) => [state.sessionId, state]))
+      : this.options.knownStatesByPath
+        ? new Map([...this.options.knownStatesByPath.values()].map((state) => [state.sessionId, state]))
+        : undefined;
     const cachedThreadsById = this.options.loadCachedThreadsByDate
       ? new Map(this.options.loadCachedThreadsByDate(date).map((thread) => [thread.threadId, thread]))
       : this.options.cachedThreadsById;
@@ -109,7 +114,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const records: LocalSessionThreadRecord[] = [];
     for (const file of files) {
       const stable = isStableSessionFile(file.stats, this.options);
-      const knownState = knownStatesByPath?.get(file.sessionPath);
+      const knownState = knownStatesByPath?.get(file.sessionPath)
+        ?? knownStatesBySessionId?.get(this.deriveThreadIdFromPath(file.sessionPath));
       const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;
       if (!stable) {
         if (!knownState || !cachedThread) {

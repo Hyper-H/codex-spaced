@@ -238,6 +238,70 @@ test("LocalSessionThreadSource de-duplicates sessions that exist in both roots",
   }
 });
 
+test("LocalSessionThreadSource preserves imported threads during unstable archive moves", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-archive-move-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+
+  try {
+    const sessionPath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "keep this thread during archive move" } })
+      ].join("")
+    );
+    const archivedDir = join(archivedRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await mkdir(archivedDir, { recursive: true });
+    const archivedPath = join(archivedDir, fileName);
+    await import("node:fs/promises").then(({ rename }) => rename(sessionPath, archivedPath));
+    await utimes(archivedPath, new Date(), new Date());
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      archivedSessionsRoot: archivedRoot,
+      knownStatesByPath: new Map([[
+        sessionPath,
+        {
+          sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          rootKind: "sessions",
+          sessionPath,
+          date,
+          fileSize: 123,
+          fileMtimeMs: 456,
+          contentHash: "cached-hash",
+          firstSeenAt: "2026-04-08T09:00:00.000Z",
+          lastSeenAt: "2026-04-08T09:00:00.000Z",
+          importedAt: "2026-04-08T09:00:00.000Z"
+        }
+      ]]),
+      cachedThreadsById: new Map([[
+        "019cecd5-ae16-7113-98d3-add9f999a47a",
+        {
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          title: "Cached archive move thread",
+          createdAt: "2026-04-08T09:00:00.000Z",
+          date,
+          source: "codex-local-session",
+          messages: [{ role: "user", content: "cached archive move" }]
+        }
+      ]])
+    });
+
+    const records = await source.collectRecordsByDate(date);
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.thread.title, "Cached archive move thread");
+    assert.equal(records[0]?.sessionPath, sessionPath);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource reuses cached threads when file metadata is unchanged", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-"));
   const sessionsRoot = join(workspace, "sessions");

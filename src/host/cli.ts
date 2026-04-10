@@ -26,7 +26,8 @@ import {
   persistLocalSessionBaseline,
   previewLocalSessionHistory,
   setLocalSessionBaselineToNow,
-  updateHistoryImportBaseline
+  updateHistoryImportBaseline,
+  updateHistoryImportBaselineForDates
 } from "./local-session.js";
 
 interface ParsedArgs {
@@ -229,12 +230,14 @@ function buildPipelineOptions(date: string, parsed: ParsedArgs["flags"]) {
 function createPreviewSource(
   paths: ReturnType<typeof defaultPaths>,
   parsed: ParsedArgs["flags"],
-  options: { allowHistory?: boolean } = {}
+  options: { allowHistory?: boolean; baselineDate?: string } = {}
 ) {
   if (typeof parsed.input === "string") {
     return new JsonThreadSource(paths.inputPath);
   }
 
+  const baselineDate = options.baselineDate ?? localCalendarDate();
+  const cutoffCreatedAt = nowIso();
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,
@@ -242,9 +245,9 @@ function createPreviewSource(
       ? null
       : {
           mode: "start_from_now",
-          effectiveFrom: localCalendarDate(),
-          cutoffCreatedAt: nowIso(),
-          setAt: nowIso()
+          effectiveFrom: baselineDate,
+          cutoffCreatedAt,
+          setAt: cutoffCreatedAt
         },
     allowHistory: options.allowHistory === true
   });
@@ -358,7 +361,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               return runtime.app.collect(pipelineOptions);
             })()
           : await (() => {
-              const allThreads = createPreviewSource(paths, parsed.flags).collectByDate(date, pipelineOptions.limit);
+              const allThreads = createPreviewSource(paths, parsed.flags, { baselineDate: date }).collectByDate(date, pipelineOptions.limit);
               return allThreads.then((loaded) =>
                 typeof pipelineOptions.limit === "number" ? loaded.slice(0, pipelineOptions.limit) : loaded
               );
@@ -373,7 +376,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if ((command === "run daily" || command === "import local" || command === "refresh today") && pipelineOptions.dryRun && !existsSync(paths.dbPath)) {
       stage = "collect";
       const preview = await previewDailyPipeline(createPreviewSource(paths, parsed.flags, {
-        allowHistory: command !== "run daily"
+        allowHistory: command !== "run daily",
+        baselineDate: date
       }), {
         date,
         ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
@@ -563,7 +567,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                   assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
                 }
               }
-              updateHistoryImportBaseline(actionRuntime.repo, dates[0]!, dates[dates.length - 1]!);
+              updateHistoryImportBaselineForDates(actionRuntime.repo, dates);
             } finally {
               actionRuntime.close();
             }
