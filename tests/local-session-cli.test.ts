@@ -366,6 +366,56 @@ test("run daily preserves legacy imported threads until local-session baseline i
   }
 });
 
+test("run daily still ingests new local sessions on upgraded databases without a baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-new-day-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const legacyDate = "2026-04-07";
+  const newDate = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: "2026-04-07T09:00:00.000Z",
+      date: legacyDate,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      newDate,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "new local session after upgrade" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["run", "daily", "--date", newDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(result.threads_collected, 1);
+      assert.equal(reopenedRepo.listThreadsByDate(newDate).length, 1);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding omits days that only have unstable local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -394,6 +444,42 @@ test("dashboard onboarding omits days that only have unstable local sessions", a
 
     assert.equal(result.onboarding?.sessions_detected, false);
     assert.equal(result.onboarding?.history_days.length, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard onboarding skips corrupted history days instead of failing the page", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-corrupt-day-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-08",
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "good history day" } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-07",
+      "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      "{ bad json }\n"
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-09", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ date: string }> } | null };
+
+    assert.equal(result.onboarding?.history_days.length, 1);
+    assert.equal(result.onboarding?.history_days[0]?.date, "2026-04-08");
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

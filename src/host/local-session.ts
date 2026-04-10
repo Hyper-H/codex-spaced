@@ -263,9 +263,13 @@ export async function buildLocalSessionOnboardingData(
   if (availableDates.length > 0) {
     const source = createLocalSessionSource(paths, null, true);
     for (const date of [...availableDates].sort()) {
-      const preview = await previewDailyPipeline(source, { date });
-      if (preview.threads.length > 0) {
-        historyDays.push(toEstimateDay(date, preview));
+      try {
+        const preview = await previewDailyPipeline(source, { date });
+        if (preview.threads.length > 0) {
+          historyDays.push(toEstimateDay(date, preview));
+        }
+      } catch {
+        continue;
       }
     }
     historyDays.sort((left, right) => right.date.localeCompare(left.date));
