@@ -27,6 +27,19 @@ class NullWriter implements ArtifactWriter {
 
 export const DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS = 30;
 
+async function clonePreviewDatabase(sourceDbPath: string, targetDbPath: string): Promise<void> {
+  if (!existsSync(sourceDbPath)) {
+    return;
+  }
+  await copyFile(sourceDbPath, targetDbPath);
+  for (const suffix of ["-wal", "-shm"]) {
+    const sourceSidecar = `${sourceDbPath}${suffix}`;
+    if (existsSync(sourceSidecar)) {
+      await copyFile(sourceSidecar, `${targetDbPath}${suffix}`);
+    }
+  }
+}
+
 function addDays(date: string, delta: number): string {
   assertValidDate(date);
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -86,9 +99,7 @@ export async function previewLocalSessionDates(
   const uniqueCardIds = new Set<string>();
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-"));
   const dbPath = join(workspace, "preview.db");
-  if (existsSync(paths.dbPath)) {
-    await copyFile(paths.dbPath, dbPath);
-  }
+  await clonePreviewDatabase(paths.dbPath, dbPath);
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
   const writer = new NullWriter();
@@ -128,6 +139,33 @@ export async function previewLocalSessionDates(
     totalEstimatedCards: uniqueCardIds.size,
     generatedAt: nowIso()
   };
+}
+
+export async function previewLocalSessionDay(
+  paths: RuntimePaths,
+  date: string,
+  options: { allowHistory?: boolean; limit?: number } = {}
+) {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-day-preview-"));
+  const dbPath = join(workspace, "preview.db");
+  await clonePreviewDatabase(paths.dbPath, dbPath);
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new NullWriter();
+  const source = createLocalSessionSource(paths, null, options.allowHistory === true);
+
+  try {
+    return await runDailyPipeline(source, repo, writer, {
+      date,
+      dryRun: false,
+      force: false,
+      debug: false,
+      ...(typeof options.limit === "number" ? { limit: options.limit } : {})
+    });
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
 }
 
 function listDateDirectories(rootPath: string): string[] {

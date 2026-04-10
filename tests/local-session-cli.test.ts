@@ -182,6 +182,60 @@ test("import history dry-run reuses the live repository state", async () => {
   }
 });
 
+test("import history dry-run sees uncheckpointed WAL state from the live database", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-preview-wal-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const sessionId = "019cecd5-ae16-7113-98d3-add9f999a47a";
+  const sessionPath = await writeStableSessionFile(
+    sessionsRoot,
+    date,
+    "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+    [
+      line({ type: "session_meta", payload: { id: sessionId } }),
+      line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "preview should see WAL-backed import state" } })
+    ].join("")
+  );
+  const liveDb = openDatabase(dbPath);
+  const repo = new SqliteRepository(liveDb);
+
+  try {
+    repo.upsertThreads([{
+      threadId: sessionId,
+      title: "preview should see WAL-backed import state",
+      createdAt: "2026-04-08T09:00:00.000Z",
+      date,
+      source: "codex-local-session",
+      messages: [{ role: "user", content: "preview should see WAL-backed import state" }]
+    }]);
+    repo.saveLocalSessionImportStates([{
+      sessionId,
+      threadId: sessionId,
+      rootKind: "sessions",
+      sessionPath,
+      date,
+      fileSize: 1,
+      fileMtimeMs: 1,
+      contentHash: "preview-wal",
+      firstSeenAt: "2026-04-08T09:00:00.000Z",
+      lastSeenAt: "2026-04-08T09:00:00.000Z",
+      importedAt: "2026-04-08T09:00:00.000Z"
+    }]);
+
+    const result = await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--dry-run", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { total_threads: number };
+
+    assert.equal(result.total_threads, 0);
+  } finally {
+    liveDb.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today renders onboarding when local-session baseline is not initialized", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -637,6 +691,42 @@ test("import local with a limit defers later malformed sessions instead of faili
     assert.equal(result.threads_collected, 1);
     assert.equal(result.partial_refresh, true);
     assert.equal(result.remaining_thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import local dry-run reuses the live repository state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-dry-run-live-repo-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "already imported local session" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; cards_generated: number };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.cards_generated, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

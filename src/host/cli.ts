@@ -25,6 +25,7 @@ import {
   ensureLocalSessionBaseline,
   enumerateDates,
   persistLocalSessionBaseline,
+  previewLocalSessionDay,
   previewLocalSessionHistory,
   setLocalSessionBaselineToNow,
   updateHistoryImportBaseline,
@@ -408,6 +409,43 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         extractions_generated: preview.extractions.length,
         cards_generated: preview.cards.length,
         anki_sync_status: "dry_run"
+      });
+    }
+
+    if (command === "import local" && pipelineOptions.dryRun && existsSync(paths.dbPath)) {
+      stage = "collect";
+      const preview = await previewLocalSessionDay(paths, date, {
+        allowHistory: true,
+        ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
+      });
+      return withDebug({
+        ...serializeDailyRun({
+          threadsCollected: preview.threads.length,
+          extractionsGenerated: preview.extractions.length,
+          cardsGenerated: preview.cards.length,
+          summary: preview.summary,
+          partialRefresh: preview.partialRefresh,
+          remainingThreadCount: preview.remainingThreadCount
+        }),
+        anki_sync: {
+          status: "dry_run",
+          items: preview.cards.map((card) => ({
+            card_id: card.cardId,
+            note_id: card.ankiNoteId ?? null,
+            card_ids: card.ankiCardIds ?? [],
+            result: null,
+            error: null
+          }))
+        }
+      }, debugEnabled, {
+        ...resolvedDebugMeta,
+        import_mode: "single_day",
+        threads_collected: preview.threads.length,
+        extractions_generated: preview.extractions.length,
+        cards_generated: preview.cards.length,
+        anki_sync_status: "dry_run",
+        partial_refresh: preview.partialRefresh ?? false,
+        remaining_thread_count: preview.remainingThreadCount ?? 0
       });
     }
 
