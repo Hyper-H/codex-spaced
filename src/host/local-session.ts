@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { copyFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -86,6 +86,9 @@ export async function previewLocalSessionDates(
   const uniqueCardIds = new Set<string>();
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-"));
   const dbPath = join(workspace, "preview.db");
+  if (existsSync(paths.dbPath)) {
+    await copyFile(paths.dbPath, dbPath);
+  }
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
   const writer = new NullWriter();

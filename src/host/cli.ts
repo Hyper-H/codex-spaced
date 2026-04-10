@@ -377,7 +377,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if ((command === "run daily" || command === "import local" || command === "refresh today") && pipelineOptions.dryRun && !existsSync(paths.dbPath)) {
       stage = "collect";
       const preview = await previewDailyPipeline(createPreviewSource(paths, parsed.flags, {
-        allowHistory: command !== "run daily",
+        allowHistory: command === "import local",
         baselineDate: date
       }), {
         date,

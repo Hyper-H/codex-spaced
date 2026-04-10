@@ -146,6 +146,42 @@ test("import history dry-run reflects cross-day card dedupe in aggregate estimat
   }
 });
 
+test("import history dry-run reuses the live repository state", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-preview-live-repo-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "already imported history session" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const result = await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { total_threads: number; total_estimated_cards: number };
+
+    assert.equal(result.total_threads, 0);
+    assert.equal(result.total_estimated_cards, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today renders onboarding when local-session baseline is not initialized", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -990,6 +1026,36 @@ test("local-session dry-run reports partial refresh when limit leaves remaining 
 
     assert.equal(result.partial_refresh, true);
     assert.equal(result.remaining_thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today dry-run uses the same start-from-now cutoff as the real command", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-dry-run-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = new Date().toISOString().slice(0, 10);
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T00:00:00.000Z`, payload: { type: "user_message", message: "old same-day session should stay excluded in dry-run" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["refresh", "today", "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    assert.equal(result.threads_collected, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
