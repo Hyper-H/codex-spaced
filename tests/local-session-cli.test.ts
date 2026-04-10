@@ -818,6 +818,48 @@ test("import local dry-run reuses the live repository state", async () => {
   }
 });
 
+test("import local dry-run reuses cached import state for unchanged corrupted files", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-dry-run-cached-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+
+  try {
+    const sessionPath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "cached dry-run import" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const { stat } = await import("node:fs/promises");
+    const originalStats = await stat(sessionPath);
+    const corruptedContents = "{ bad json }\n".padEnd(Number(originalStats.size), " ");
+    await writeFile(sessionPath, corruptedContents, "utf8");
+    await utimes(sessionPath, new Date(originalStats.mtimeMs), new Date(originalStats.mtimeMs));
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    assert.equal(result.threads_collected, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("import local does not advance the baseline when the day is only partially refreshed", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-import-"));
   const sessionsRoot = join(workspace, "sessions");

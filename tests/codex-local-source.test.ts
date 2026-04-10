@@ -395,6 +395,49 @@ test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff
   }
 });
 
+test("LocalSessionThreadSource keeps cached pre-baseline records instead of exposing an empty day", async () => {
+  const source = new LocalSessionThreadSource({
+    sessionsRoot: "unused",
+    baseline: {
+      mode: "start_from_now",
+      effectiveFrom: "2026-04-10",
+      cutoffCreatedAt: "2026-04-10T12:00:00.000Z",
+      setAt: "2026-04-10T12:00:00.000Z"
+    },
+    knownStatesByPath: new Map([[
+      "C:\\temp\\legacy.jsonl",
+      {
+        sessionId: "legacy-thread",
+        threadId: "legacy-thread",
+        rootKind: "sessions",
+        sessionPath: "C:\\temp\\legacy.jsonl",
+        date: "2026-04-08",
+        fileSize: 100,
+        fileMtimeMs: 1,
+        contentHash: "legacy-hash",
+        firstSeenAt: "2026-04-08T09:00:00.000Z",
+        lastSeenAt: "2026-04-08T09:00:00.000Z",
+        importedAt: "2026-04-08T09:00:00.000Z"
+      }
+    ]]),
+    cachedThreadsById: new Map([[
+      "legacy-thread",
+      {
+        threadId: "legacy-thread",
+        title: "Legacy cached thread",
+        createdAt: "2026-04-08T09:00:00.000Z",
+        date: "2026-04-08",
+        source: "codex-local-session",
+        messages: [{ role: "user", content: "legacy cached thread" }]
+      }
+    ]])
+  });
+
+  const records = await source.collectRecordsByDate("2026-04-08");
+  assert.equal(records.length, 1);
+  assert.equal(records[0]?.thread.threadId, "legacy-thread");
+});
+
 test("discoverSessionFilesByDate ignores files removed during discovery", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-discovery-race-"));
   const sessionsRoot = join(workspace, "sessions");

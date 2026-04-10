@@ -88,7 +88,23 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       this.options.baseline &&
       date < this.options.baseline.effectiveFrom
     ) {
-      return [];
+      const knownStates = this.options.loadKnownStatesByDate?.(date)
+        ?? [...(this.options.knownStatesByPath?.values() ?? [])].filter((state) => state.date === date);
+      const cachedThreads = this.options.loadCachedThreadsByDate?.(date)
+        ?? [...(this.options.cachedThreadsById?.values() ?? [])].filter((thread) => thread.date === date);
+      const threadById = new Map(cachedThreads.map((thread) => [thread.threadId, thread]));
+      return knownStates.flatMap((state) => {
+        const thread = threadById.get(state.threadId);
+        return thread ? [{
+          thread,
+          sessionId: state.sessionId,
+          rootKind: state.rootKind,
+          sessionPath: state.sessionPath,
+          fileSize: state.fileSize,
+          fileMtimeMs: state.fileMtimeMs,
+          contentHash: state.contentHash
+        } satisfies LocalSessionThreadRecord] : [];
+      });
     }
     const roots = {
       sessions: this.options.sessionsRoot,

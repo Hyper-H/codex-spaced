@@ -61,12 +61,23 @@ export function enumerateDates(from: string, to: string): string[] {
   return dates;
 }
 
-function createLocalSessionSource(paths: RuntimePaths, baseline: LocalSessionBaseline | null, allowHistory: boolean) {
+function createLocalSessionSource(
+  paths: RuntimePaths,
+  baseline: LocalSessionBaseline | null,
+  allowHistory: boolean,
+  repo?: RecallRepository
+) {
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,
     baseline,
-    allowHistory
+    allowHistory,
+    ...(repo
+      ? {
+          loadKnownStatesByDate: (date: string) => repo.listLocalSessionImportStatesByDate(date),
+          loadCachedThreadsByDate: (date: string) => repo.listThreadsByDate(date)
+        }
+      : {})
   });
 }
 
@@ -94,7 +105,6 @@ export async function previewLocalSessionDates(
   limit?: number
 ): Promise<LocalSessionHistoryPreviewResult> {
   const normalizedDates = [...dates].sort();
-  const source = createLocalSessionSource(paths, null, true);
   const days: LocalSessionEstimateDay[] = [];
   const uniqueCardIds = new Set<string>();
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-"));
@@ -102,6 +112,7 @@ export async function previewLocalSessionDates(
   await clonePreviewDatabase(paths.dbPath, dbPath);
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
+  const source = createLocalSessionSource(paths, null, true, repo);
   const writer = new NullWriter();
 
   try {
@@ -152,7 +163,7 @@ export async function previewLocalSessionDay(
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
   const writer = new NullWriter();
-  const source = createLocalSessionSource(paths, null, options.allowHistory === true);
+  const source = createLocalSessionSource(paths, null, options.allowHistory === true, repo);
 
   try {
     return await runDailyPipeline(source, repo, writer, {
