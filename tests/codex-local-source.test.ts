@@ -28,7 +28,7 @@ test("normalizeSessionThread keeps only user and assistant transcript content", 
     { type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } },
     { type: "event_msg", timestamp: "2026-04-08T10:00:00.000Z", payload: { type: "user_message", message: "How does this work?" } },
     { type: "response_item", payload: { type: "tool_output", role: "tool", content: [{ text: "ignore me" }] } },
-    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "It works like this." }, { text: "Second paragraph." }] } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "It works like this." }, { text: "Second paragraph." }, { type: "tool_result", text: "Do not include this tool output." }] } },
     { type: "response_item", payload: { type: "reasoning", summary: "internal" } }
   ]);
 

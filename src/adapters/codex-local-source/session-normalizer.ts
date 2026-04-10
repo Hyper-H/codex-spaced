@@ -46,11 +46,14 @@ function parseAssistantMessage(payload: SessionPayload): Message | null {
         return [];
       }
       const typed = item as { text?: unknown; type?: unknown };
-      if (typed.type === "output_text" && typeof typed.text === "string" && typed.text.trim().length > 0) {
+      if (
+        (typed.type === "output_text" || typeof typed.type === "undefined") &&
+        typeof typed.text === "string" &&
+        typed.text.trim().length > 0
+      ) {
         return [typed.text.trim()];
       }
-      const value = typed.text;
-      return typeof value === "string" && value.trim().length > 0 ? [value.trim()] : [];
+      return [];
     })
     .join("\n")
     .trim();

@@ -269,6 +269,8 @@ test("dashboard today renders onboarding when local-session baseline is not init
     assert.match(html, /Import local Codex sessions/i);
     assert.match(html, /import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run/);
     assert.match(html, /refresh today/);
+    assert.match(html, /dashboard today --date .* --serve/);
+    assert.doesNotMatch(html, /import local --date/);
     assert.doesNotMatch(html, /action="\/actions\//);
   } finally {
     await rm(workspace, { recursive: true, force: true });
