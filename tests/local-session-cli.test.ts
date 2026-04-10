@@ -326,6 +326,46 @@ test("dashboard today skips onboarding when legacy learning data exists without 
   }
 });
 
+test("run daily preserves legacy imported threads until local-session baseline is initialized", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: "2026-04-08T09:00:00.000Z",
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(result.threads_collected, 0);
+      assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding omits days that only have unstable local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -581,6 +621,52 @@ test("moving an imported session to archived_sessions preserves import state and
       assert.equal(result.threads_collected, 0);
       assert.equal(repo.listThreadsByDate(date).length, 1);
       assert.equal(repo.listLocalSessionImportStatesByDate(date)[0]?.sessionPath, archivedPath);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("metadata-only archive moves update import state to the archived path", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-archive-metadata-move-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+
+  try {
+    const sessionPath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "metadata-only archive move" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const archivedDir = join(archivedRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await import("node:fs/promises").then(({ mkdir, rename }) => mkdir(archivedDir, { recursive: true }).then(() => rename(sessionPath, join(archivedDir, fileName))));
+    const archivedPath = join(archivedDir, fileName);
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.listLocalSessionImportStatesByDate(date)[0]?.sessionPath, archivedPath);
+      assert.equal(repo.listLocalSessionImportStatesByDate(date)[0]?.rootKind, "archived_sessions");
     } finally {
       db.close();
     }

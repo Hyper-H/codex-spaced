@@ -59,6 +59,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
   }
 
   const baseline = resolveLocalSessionBaseline(repo, options);
+  if (options.allowHistory !== true && repo.hasLearningData() && repo.getLocalSessionBaseline() === null) {
+    return {
+      source: {
+        collectByDate: async (date: string) => repo.listThreadsByDate(date)
+      },
+      localSessionBaseline: null
+    };
+  }
   return {
     source: new LocalSessionThreadSource({
       sessionsRoot: paths.sessionsRoot,

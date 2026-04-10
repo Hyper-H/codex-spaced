@@ -686,7 +686,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
-      if (!paths.useJsonInput) {
+      if (!paths.useJsonInput && runtime.localSessionBaseline !== null) {
         persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
       }
       if (result.ankiSync) {

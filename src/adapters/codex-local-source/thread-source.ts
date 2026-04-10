@@ -152,10 +152,10 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
           records.push({
             thread: cachedThread,
             sessionId: knownState.sessionId,
-            rootKind: knownState.rootKind,
-            sessionPath: knownState.sessionPath,
-            fileSize: knownState.fileSize,
-            fileMtimeMs: knownState.fileMtimeMs,
+            rootKind: file.rootKind,
+            sessionPath: file.sessionPath,
+            fileSize: file.stats.size,
+            fileMtimeMs: file.stats.mtimeMs,
             contentHash: knownState.contentHash
           } satisfies LocalSessionThreadRecord);
           continue;
