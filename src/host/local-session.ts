@@ -25,6 +25,8 @@ class NullWriter implements ArtifactWriter {
   }
 }
 
+export const DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS = 30;
+
 function addDays(date: string, delta: number): string {
   assertValidDate(date);
   const value = new Date(`${date}T00:00:00.000Z`);

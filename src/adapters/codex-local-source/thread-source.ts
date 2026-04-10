@@ -44,14 +44,14 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   }
 
   private choosePreferredRecord(current: LocalSessionThreadRecord, candidate: LocalSessionThreadRecord): LocalSessionThreadRecord {
-    if (current.rootKind !== candidate.rootKind) {
-      return current.rootKind === "sessions" ? current : candidate;
-    }
     if (current.fileMtimeMs !== candidate.fileMtimeMs) {
       return current.fileMtimeMs >= candidate.fileMtimeMs ? current : candidate;
     }
     if (current.fileSize !== candidate.fileSize) {
       return current.fileSize >= candidate.fileSize ? current : candidate;
+    }
+    if (current.rootKind !== candidate.rootKind) {
+      return current.rootKind === "sessions" ? current : candidate;
     }
     return current.sessionPath <= candidate.sessionPath ? current : candidate;
   }

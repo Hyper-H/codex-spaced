@@ -21,6 +21,7 @@ import { RecallRepository } from "../core/contracts.js";
 import { startTodayDashboardServer, writeTodayDashboardSnapshot } from "./dashboard/server.js";
 import {
   buildLocalSessionOnboardingData,
+  DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS,
   ensureLocalSessionBaseline,
   enumerateDates,
   persistLocalSessionBaseline,
@@ -506,7 +507,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             paths,
             repo,
             dashboard.reminder.error == null,
-            Number.POSITIVE_INFINITY,
+            DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS,
             selectedDates
           );
         }
@@ -526,7 +527,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                 paths,
                 dashboardRuntime.repo,
                 dashboard.reminder.error == null,
-                Number.POSITIVE_INFINITY,
+                DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS,
                 selectedDates
               );
             }

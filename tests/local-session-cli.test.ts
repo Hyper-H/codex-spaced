@@ -269,6 +269,43 @@ test("dashboard onboarding omits days that only have unstable local sessions", a
   }
 });
 
+test("dashboard today caps onboarding history to the recent window", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-window-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const start = new Date("2026-03-01T00:00:00.000Z");
+
+  try {
+    for (let index = 0; index < 35; index += 1) {
+      const current = new Date(start);
+      current.setUTCDate(current.getUTCDate() + index);
+      const date = current.toISOString().slice(0, 10);
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a4${index.toString().padStart(2, "0")}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a4${index.toString().padStart(2, "0")}` } }),
+          line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: `history day ${index}` } })
+        ].join("")
+      );
+    }
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-09", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ date: string }> } | null };
+
+    assert.equal(result.onboarding?.history_days.length, 30);
+    assert.equal(result.onboarding?.history_days[0]?.date, "2026-04-04");
+    assert.equal(result.onboarding?.history_days.at(-1)?.date, "2026-03-06");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("refresh today respects the stored same-day start-from-now cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
