@@ -17,6 +17,7 @@ import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { localCalendarDate } from "../core/time.js";
+import { RecallRepository } from "../core/contracts.js";
 import { startTodayDashboardServer, writeTodayDashboardSnapshot } from "./dashboard/server.js";
 import {
   buildLocalSessionOnboardingData,
@@ -268,19 +269,11 @@ function help(): string {
   ].join("\n");
 }
 
-function shouldPersistLocalSessionBaseline(
-  command: string,
+function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
-  dryRun: boolean
+  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "hasLearningData">
 ): boolean {
-  if (useJsonInput || dryRun) {
-    return false;
-  }
-
-  return command === "run daily" ||
-    command === "import local" ||
-    command === "import history" ||
-    command === "refresh today";
+  return !useJsonInput && repo.getLocalSessionBaseline() === null && !repo.hasLearningData();
 }
 
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
@@ -360,7 +353,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const threads =
         existsSync(paths.dbPath)
           ? await (() => {
-              runtime = createRuntime(paths, env, { persistBaselineIfMissing: false });
+              runtime = createRuntime(paths, env);
               return runtime.app.collect(pipelineOptions);
             })()
           : await (() => {
@@ -426,8 +419,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     runtime = createRuntime(paths, env, {
-      allowHistory: isHistoryCommand || command === "import local",
-      persistBaselineIfMissing: shouldPersistLocalSessionBaseline(command, paths.useJsonInput, pipelineOptions.dryRun)
+      allowHistory: isHistoryCommand || command === "import local"
     });
     const app = runtime.app;
     const repo = runtime.repo;
@@ -503,7 +495,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "dashboard";
       const loadDashboard = async (selectedDates: string[] = []) => {
         const dashboard = await app.todayDashboard(date, pipelineOptions.limit);
-        if (!paths.useJsonInput && repo.getLocalSessionBaseline() === null) {
+        if (shouldRenderLocalSessionOnboarding(paths.useJsonInput, repo)) {
           dashboard.onboarding = await buildLocalSessionOnboardingData(
             paths,
             repo,
@@ -520,12 +512,10 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         keepRuntimeOpen = true;
 
         const loadInteractiveDashboard = async (selectedDates: string[] = []) => {
-          const dashboardRuntime = createRuntime(paths, env, {
-            persistBaselineIfMissing: false
-          });
+          const dashboardRuntime = createRuntime(paths, env);
           try {
             const dashboard = await dashboardRuntime.app.todayDashboard(date, pipelineOptions.limit);
-            if (!paths.useJsonInput && dashboardRuntime.repo.getLocalSessionBaseline() === null) {
+            if (shouldRenderLocalSessionOnboarding(paths.useJsonInput, dashboardRuntime.repo)) {
               dashboard.onboarding = await buildLocalSessionOnboardingData(
                 paths,
                 dashboardRuntime.repo,
@@ -543,9 +533,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         const server = await startTodayDashboardServer({
           load: async (selectedDates) => loadInteractiveDashboard(selectedDates),
           startFromNow: async () => {
-            const baselineRuntime = createRuntime(paths, env, {
-              persistBaselineIfMissing: false
-            });
+            const baselineRuntime = createRuntime(paths, env);
             try {
               setLocalSessionBaselineToNow(baselineRuntime.repo);
             } finally {
@@ -558,8 +546,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               return;
             }
             const actionRuntime = createRuntime(paths, env, {
-              allowHistory: true,
-              persistBaselineIfMissing: false
+              allowHistory: true
             });
             try {
               for (const selectedDate of dates) {
@@ -580,17 +567,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           },
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
-            const baselineRuntime = createRuntime(paths, env, {
-              persistBaselineIfMissing: false
-            });
+            const baselineRuntime = createRuntime(paths, env);
             try {
               ensureLocalSessionBaseline(baselineRuntime.repo, refreshDate);
             } finally {
               baselineRuntime.close();
             }
-            const actionRuntime = createRuntime(paths, env, {
-              persistBaselineIfMissing: false
-            });
+            const actionRuntime = createRuntime(paths, env);
             try {
               const result = await actionRuntime.app.runDaily({
                 date: refreshDate,
@@ -763,14 +746,10 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      const baselineRuntime = createRuntime(paths, env, {
-        persistBaselineIfMissing: false
-      });
+      const baselineRuntime = createRuntime(paths, env);
       ensureLocalSessionBaseline(baselineRuntime.repo, date);
       baselineRuntime.close();
-      runtime = createRuntime(paths, env, {
-        persistBaselineIfMissing: false
-      });
+      runtime = createRuntime(paths, env);
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,

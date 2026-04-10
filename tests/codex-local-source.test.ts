@@ -167,6 +167,48 @@ test("LocalSessionThreadSource excludes same-day sessions that are older than th
   }
 });
 
+test("LocalSessionThreadSource compares same-day cutoff timestamps as instants", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-cutoff-offset-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T00-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T00:00:00-08:00", payload: { type: "user_message", message: "older session" } })
+      ].join("")
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T01-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T01:00:00-08:00", payload: { type: "user_message", message: "newer session" } })
+      ].join("")
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      baseline: {
+        mode: "start_from_now",
+        effectiveFrom: date,
+        cutoffCreatedAt: "2026-04-08T08:30:00.000Z",
+        setAt: "2026-04-08T08:30:00.000Z"
+      }
+    });
+    const threads = await source.collectByDate(date);
+
+    assert.deepEqual(threads.map((thread) => thread.threadId), ["019cecd5-ae16-7113-98d3-add9f999a47b"]);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource reuses cached threads when file metadata is unchanged", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-"));
   const sessionsRoot = join(workspace, "sessions");

@@ -24,7 +24,6 @@ export interface RuntimePaths {
 export interface RuntimeSourceOptions {
   allowHistory?: boolean;
   baselineDate?: string | null;
-  persistBaselineIfMissing?: boolean;
 }
 
 function defaultCodexRoot(): string {
@@ -33,8 +32,7 @@ function defaultCodexRoot(): string {
 
 function resolveLocalSessionBaseline(
   repo: SqliteRepository,
-  options: RuntimeSourceOptions = {},
-  persistIfMissing = true
+  options: RuntimeSourceOptions = {}
 ): LocalSessionBaseline | null {
   if (options.allowHistory) {
     return options.baselineDate
@@ -49,11 +47,6 @@ function resolveLocalSessionBaseline(
     return existing;
   }
   const baselineDate = localCalendarDate();
-  if (persistIfMissing) {
-    const baseline = createStartFromNowBaseline(baselineDate);
-    repo.setLocalSessionBaseline(baseline);
-    return baseline;
-  }
   return createStartFromNowBaseline(baselineDate);
 }
 
@@ -62,7 +55,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     return new JsonThreadSource(paths.inputPath);
   }
 
-  const baseline = resolveLocalSessionBaseline(repo, options, options.persistBaselineIfMissing !== false);
+  const baseline = resolveLocalSessionBaseline(repo, options);
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,

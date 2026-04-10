@@ -161,7 +161,7 @@ test("dashboard today renders onboarding when local-session baseline is not init
   }
 });
 
-test("dashboard today still renders onboarding when legacy learning data exists without a local-session baseline", async () => {
+test("dashboard today skips onboarding when legacy learning data exists without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -200,9 +200,13 @@ test("dashboard today still renders onboarding when legacy learning data exists 
     const result = await executeCli(
       ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { onboarding: { mode: string } | null };
+    ) as { onboarding: { mode: string } | null; summary: { title: string } | null; snapshot_path: string };
 
-    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+    assert.equal(result.onboarding, null);
+    assert.equal(result.summary?.title, `Daily Learning Log - ${date}`);
+    const html = await readFile(result.snapshot_path, "utf8");
+    assert.match(html, /Daily Learning Log - 2026-04-08/);
+    assert.doesNotMatch(html, /Codex Recall Setup/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -613,6 +617,40 @@ test("run daily JSON fallback does not initialize the local-session baseline", a
     await executeCli(
       ["run", "daily", "--date", "2026-04-03", "--db", dbPath, "--input", fixturePath],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("failed local-session run daily does not initialize the baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-daily-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = new Date().toISOString().slice(0, 10);
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      "{ bad json }\n"
+    );
+
+    await assert.rejects(
+      () => executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      )
     );
 
     const db = openDatabase(dbPath);

@@ -132,6 +132,11 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     if (thread.date !== cutoffDate) {
       return true;
     }
+    const threadCreatedAt = Date.parse(thread.createdAt);
+    const cutoffCreatedAt = Date.parse(baseline.cutoffCreatedAt);
+    if (Number.isFinite(threadCreatedAt) && Number.isFinite(cutoffCreatedAt)) {
+      return threadCreatedAt >= cutoffCreatedAt;
+    }
     return thread.createdAt >= baseline.cutoffCreatedAt;
   }
 }
