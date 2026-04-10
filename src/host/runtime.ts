@@ -64,7 +64,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.hasLearningData() &&
     repo.getLocalSessionBaseline() === null &&
     typeof options.baselineDate === "string" &&
-    repo.listThreadsByDate(options.baselineDate).length > 0
+    repo.listThreadsByDate(options.baselineDate).some((thread) => thread.source !== "codex-local-session")
   ) {
     return {
       source: {

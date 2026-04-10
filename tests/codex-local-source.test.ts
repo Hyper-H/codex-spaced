@@ -285,6 +285,58 @@ test("LocalSessionThreadSource prefers the fresher duplicate-root session copy",
   }
 });
 
+test("LocalSessionThreadSource deduplicates duplicate-root files before applying the parse budget", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-budget-dedupe-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "duplicate active copy" } })
+      ].join("")
+    );
+    await writeSessionFile(
+      archivedRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "duplicate archived copy" } })
+      ].join("")
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T10:00:00.000Z", payload: { type: "user_message", message: "unique second session" } })
+      ].join("")
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      archivedSessionsRoot: archivedRoot
+    });
+    const records = await source.collectRecordsByDate(date, 2);
+
+    assert.equal(records.length, 2);
+    assert.deepEqual(records.map((record) => record.sessionId), [
+      "019cecd5-ae16-7113-98d3-add9f999a47a",
+      "019cecd5-ae16-7113-98d3-add9f999a47b"
+    ]);
+    assert.equal(records[1]?.thread.messages[0]?.content, "unique second session");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource preserves imported threads during unstable archive moves", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-archive-move-"));
   const sessionsRoot = join(workspace, "sessions");

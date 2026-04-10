@@ -20,6 +20,40 @@ export interface LocalSessionSourceOptions extends DiscoveryOptions {
 export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   constructor(private readonly options: LocalSessionSourceOptions) {}
 
+  private choosePreferredFile(
+    current: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
+    candidate: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number]
+  ) {
+    if (current.stats.mtimeMs !== candidate.stats.mtimeMs) {
+      return current.stats.mtimeMs >= candidate.stats.mtimeMs ? current : candidate;
+    }
+    if (current.stats.size !== candidate.stats.size) {
+      return current.stats.size >= candidate.stats.size ? current : candidate;
+    }
+    if (current.rootKind !== candidate.rootKind) {
+      return current.rootKind === "sessions" ? current : candidate;
+    }
+    return current.sessionPath <= candidate.sessionPath ? current : candidate;
+  }
+
+  private dedupeFiles(
+    files: Awaited<ReturnType<typeof discoverSessionFilesByDate>>
+  ): Awaited<ReturnType<typeof discoverSessionFilesByDate>> {
+    const ordered: Awaited<ReturnType<typeof discoverSessionFilesByDate>> = [];
+    const indexBySessionId = new Map<string, number>();
+    for (const file of files) {
+      const sessionId = this.deriveThreadIdFromPath(file.sessionPath);
+      const existingIndex = indexBySessionId.get(sessionId);
+      if (existingIndex === undefined) {
+        indexBySessionId.set(sessionId, ordered.length);
+        ordered.push(file);
+        continue;
+      }
+      ordered[existingIndex] = this.choosePreferredFile(ordered[existingIndex]!, file);
+    }
+    return ordered;
+  }
+
   private deferredPlaceholderThread(
     file: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
     knownState?: LocalSessionImportState,
@@ -112,14 +146,14 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         ? { archived_sessions: this.options.archivedSessionsRoot }
         : {})
     };
-    const files = await discoverSessionFilesByDate(
+    const files = this.dedupeFiles(await discoverSessionFilesByDate(
       roots,
       date,
       {
         ...this.options,
         includeUnstable: true
       }
-    );
+    ));
     const knownStatesByPath = this.options.loadKnownStatesByDate
       ? new Map(this.options.loadKnownStatesByDate(date).map((state) => [state.sessionPath, state]))
       : this.options.knownStatesByPath;

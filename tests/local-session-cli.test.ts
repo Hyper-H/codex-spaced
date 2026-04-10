@@ -1215,6 +1215,85 @@ test("failed refresh today does not initialize the baseline", async () => {
   }
 });
 
+test("refresh today retries still scan local sessions after an Anki sync failure", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-retry-sync-fail-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = new Date().toISOString().slice(0, 10);
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([{
+      cardId: "card_sync_failure",
+      canonicalKey: "refresh retry should rescan",
+      question: "What should happen after a failed refresh sync?",
+      answer: "The retry should still rescan live local sessions.",
+      keyPoints: ["Retry reads live source"],
+      tags: ["retry"],
+      sourceThreadId: "seed-thread",
+      sourceThreadIds: ["seed-thread"],
+      firstLearnedAt: date,
+      reviewStage: 0,
+      lastReviewedAt: null,
+      nextReviewAt: date,
+      difficulty: "good",
+      status: "active"
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "first local session before failed sync" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Keep scanning local sessions even after sync failures.\nLearned:\n- The source of truth should still be the live local session files.\nReview:\nQ: What should a retry read after sync failure?\nA: The live local-session files.\nTags: retry, local-session" }] } })
+      ].join("")
+    );
+
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
+      if (payload.action === "deckNames") {
+        return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+    };
+
+    await assert.rejects(
+      () => executeCli(
+        ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+      )
+    );
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "second local session after failed sync" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Retries should notice newly added sessions.\nLearned:\n- Failed sync retries must rescan the live source.\nReview:\nQ: What should happen after a failed sync and a new session?\nA: The retry should import the new session.\nTags: retry, local-session" }] } })
+      ].join("")
+    );
+
+    const retryResult = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    assert.equal(retryResult.threads_collected, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("first local-session run daily on a past date imports threads immediately", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-past-day-first-run-"));
   const sessionsRoot = join(workspace, "sessions");
