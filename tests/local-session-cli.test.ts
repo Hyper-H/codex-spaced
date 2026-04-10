@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { executeCli } from "../src/host/cli.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
+import { createRuntime } from "../src/host/runtime.js";
+import { persistLocalSessionBaseline } from "../src/host/local-session.js";
+
+type RuntimeHandle = ReturnType<typeof createRuntime>;
 
 function line(payload: unknown): string {
   return `${JSON.stringify(payload)}\n`;
@@ -20,6 +24,26 @@ async function writeStableSessionFile(root: string, date: string, name: string, 
   const stableTime = new Date(Date.now() - 180_000);
   await utimes(filePath, stableTime, stableTime);
   return filePath;
+}
+
+async function withMockedNow<T>(iso: string, run: () => Promise<T>): Promise<T> {
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(value?: string | number | Date) {
+      super(value ?? iso);
+    }
+
+    static override now(): number {
+      return new RealDate(iso).valueOf();
+    }
+  }
+
+  globalThis.Date = FakeDate as DateConstructor;
+  try {
+    return await run();
+  } finally {
+    globalThis.Date = RealDate;
+  }
 }
 
 test("SqliteRepository persists local session baseline and import state", async () => {
@@ -751,6 +775,86 @@ test("failed local-session run daily does not initialize the baseline", async ()
       db.close();
     }
   } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("first local-session run daily on a past date imports threads immediately", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-past-day-first-run-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "first backfill should work" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(result.threads_collected, 1);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("persistLocalSessionBaseline reuses the runtime cutoff for the first same-day baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-runtime-cutoff-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const today = "2026-04-10";
+  const runtimeBox: { current: RuntimeHandle | null } = { current: null };
+
+  try {
+    await withMockedNow("2026-04-10T12:00:00.000Z", async () => {
+      runtimeBox.current = createRuntime({
+        inputPath: join(workspace, "sessions"),
+        sessionsRoot: join(workspace, "sessions"),
+        archivedSessionsRoot: join(workspace, "archived_sessions"),
+        dbPath,
+        outputDir,
+        useJsonInput: false
+      }, { ...process.env, ANKI_CONNECT_DISABLED: "1" }, {
+        baselineDate: today
+      });
+    });
+
+    await withMockedNow("2026-04-10T12:01:30.000Z", async () => {
+      const runtime = runtimeBox.current;
+      if (!runtime) {
+        throw new Error("Expected runtime to be initialized");
+      }
+      persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, today);
+      return Promise.resolve();
+    });
+
+    if (!runtimeBox.current) {
+      throw new Error("Expected runtime to be initialized");
+    }
+    const activeRuntime = runtimeBox.current;
+    assert.equal(activeRuntime.repo.getLocalSessionBaseline()?.cutoffCreatedAt, "2026-04-10T12:00:00.000Z");
+    assert.equal(activeRuntime.localSessionBaseline?.cutoffCreatedAt, "2026-04-10T12:00:00.000Z");
+  } finally {
+    runtimeBox.current?.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });

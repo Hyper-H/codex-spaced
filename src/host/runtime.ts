@@ -7,7 +7,7 @@ import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source
 import { NotionAdapter, getNotionConfigFromEnv } from "../adapters/notion/client.js";
 import { openDatabase } from "../adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
-import { LocalSessionBaseline } from "../core/domain.js";
+import { LocalSessionBaseline, nowIso } from "../core/domain.js";
 import { localCalendarDate } from "../core/time.js";
 import { RecallApp } from "./app.js";
 import { homedir } from "node:os";
@@ -39,37 +39,43 @@ function resolveLocalSessionBaseline(
       ? createStartFromNowBaseline(options.baselineDate, `${options.baselineDate}T00:00:00.000Z`)
       : null;
   }
-  if (options.baselineDate) {
-    return createStartFromNowBaseline(options.baselineDate, `${options.baselineDate}T00:00:00.000Z`);
-  }
   const existing = repo.getLocalSessionBaseline();
   if (existing) {
     return existing;
   }
-  const baselineDate = localCalendarDate();
+  if (options.baselineDate) {
+    return createStartFromNowBaseline(options.baselineDate, nowIso());
+  }
+  const baselineDate = options.baselineDate ?? localCalendarDate();
   return createStartFromNowBaseline(baselineDate);
 }
 
 function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options: RuntimeSourceOptions = {}) {
   if (paths.useJsonInput) {
-    return new JsonThreadSource(paths.inputPath);
+    return {
+      source: new JsonThreadSource(paths.inputPath),
+      localSessionBaseline: null
+    };
   }
 
   const baseline = resolveLocalSessionBaseline(repo, options);
-  return new LocalSessionThreadSource({
-    sessionsRoot: paths.sessionsRoot,
-    archivedSessionsRoot: paths.archivedSessionsRoot,
-    baseline,
-    allowHistory: options.allowHistory === true,
-    loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
-    loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
-  });
+  return {
+    source: new LocalSessionThreadSource({
+      sessionsRoot: paths.sessionsRoot,
+      archivedSessionsRoot: paths.archivedSessionsRoot,
+      baseline,
+      allowHistory: options.allowHistory === true,
+      loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
+      loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
+    }),
+    localSessionBaseline: baseline
+  };
 }
 
 export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv, sourceOptions: RuntimeSourceOptions = {}) {
   const db = openDatabase(paths.dbPath);
   const repo = new SqliteRepository(db);
-  const source = createThreadSource(paths, repo, sourceOptions);
+  const { source, localSessionBaseline } = createThreadSource(paths, repo, sourceOptions);
   const writer = new FileArtifactWriter(paths.outputDir);
   const ankiConfig = getAnkiConfigFromEnv(env);
   const ankiSync = ankiConfig ? new AnkiAdapter(ankiConfig) : null;
@@ -80,6 +86,7 @@ export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv, sourc
   return {
     app,
     repo,
+    localSessionBaseline,
     close: () => db.close()
   };
 }

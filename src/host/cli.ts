@@ -23,6 +23,7 @@ import {
   buildLocalSessionOnboardingData,
   ensureLocalSessionBaseline,
   enumerateDates,
+  persistLocalSessionBaseline,
   previewLocalSessionHistory,
   setLocalSessionBaselineToNow,
   updateHistoryImportBaseline
@@ -353,7 +354,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const threads =
         existsSync(paths.dbPath)
           ? await (() => {
-              runtime = createRuntime(paths, env);
+              runtime = createRuntime(paths, env, { baselineDate: date });
               return runtime.app.collect(pipelineOptions);
             })()
           : await (() => {
@@ -419,7 +420,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     }
 
     runtime = createRuntime(paths, env, {
-      allowHistory: isHistoryCommand || command === "import local"
+      allowHistory: isHistoryCommand || command === "import local",
+      baselineDate: date
     });
     const app = runtime.app;
     const repo = runtime.repo;
@@ -512,7 +514,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         keepRuntimeOpen = true;
 
         const loadInteractiveDashboard = async (selectedDates: string[] = []) => {
-          const dashboardRuntime = createRuntime(paths, env);
+          const dashboardRuntime = createRuntime(paths, env, { baselineDate: date });
           try {
             const dashboard = await dashboardRuntime.app.todayDashboard(date, pipelineOptions.limit);
             if (shouldRenderLocalSessionOnboarding(paths.useJsonInput, dashboardRuntime.repo)) {
@@ -533,7 +535,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         const server = await startTodayDashboardServer({
           load: async (selectedDates) => loadInteractiveDashboard(selectedDates),
           startFromNow: async () => {
-            const baselineRuntime = createRuntime(paths, env);
+            const baselineRuntime = createRuntime(paths, env, { baselineDate: date });
             try {
               setLocalSessionBaselineToNow(baselineRuntime.repo);
             } finally {
@@ -546,7 +548,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               return;
             }
             const actionRuntime = createRuntime(paths, env, {
-              allowHistory: true
+              allowHistory: true,
+              ...(dates[0] ? { baselineDate: dates[0] } : {})
             });
             try {
               for (const selectedDate of dates) {
@@ -567,13 +570,13 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           },
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
-            const baselineRuntime = createRuntime(paths, env);
+            const baselineRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
             try {
               ensureLocalSessionBaseline(baselineRuntime.repo, refreshDate);
             } finally {
               baselineRuntime.close();
             }
-            const actionRuntime = createRuntime(paths, env);
+            const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
             try {
               const result = await actionRuntime.app.runDaily({
                 date: refreshDate,
@@ -641,7 +644,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
       if (!paths.useJsonInput) {
-        ensureLocalSessionBaseline(repo, date);
+        persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
       }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "run daily");
@@ -746,10 +749,10 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      const baselineRuntime = createRuntime(paths, env);
+      const baselineRuntime = createRuntime(paths, env, { baselineDate: date });
       ensureLocalSessionBaseline(baselineRuntime.repo, date);
       baselineRuntime.close();
-      runtime = createRuntime(paths, env);
+      runtime = createRuntime(paths, env, { baselineDate: date });
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,

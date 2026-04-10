@@ -242,6 +242,20 @@ export async function buildLocalSessionOnboardingData(
   };
 }
 
+export function persistLocalSessionBaseline(
+  repo: RecallRepository,
+  baseline: LocalSessionBaseline | null,
+  date = localCalendarDate()
+): LocalSessionBaseline {
+  const existing = repo.getLocalSessionBaseline();
+  if (existing) {
+    return existing;
+  }
+  const value = baseline ?? createStartFromNowBaseline(date);
+  repo.setLocalSessionBaseline(value);
+  return value;
+}
+
 export function ensureLocalSessionBaseline(repo: RecallRepository, date = localCalendarDate()): LocalSessionBaseline {
   const existing = repo.getLocalSessionBaseline();
   if (existing) {
