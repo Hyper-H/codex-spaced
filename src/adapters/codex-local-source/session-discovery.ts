@@ -55,7 +55,16 @@ export async function discoverSessionFilesByDate(
 
     for (const entry of entries) {
       const sessionPath = join(datePath, entry.name);
-      const fileStats = await stat(sessionPath);
+      let fileStats: Stats;
+      try {
+        fileStats = await stat(sessionPath);
+      } catch (error) {
+        const candidate = error as NodeJS.ErrnoException;
+        if (candidate.code === "ENOENT") {
+          continue;
+        }
+        throw error;
+      }
       if (!includeUnstable && !isStableSessionFile(fileStats, options)) {
         continue;
       }

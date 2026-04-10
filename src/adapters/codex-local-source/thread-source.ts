@@ -26,10 +26,15 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     cachedThread?: Thread | null
   ): Thread {
     const threadId = knownState?.threadId ?? this.deriveThreadIdFromPath(file.sessionPath);
+    const cutoffCreatedAt = this.options.baseline?.cutoffCreatedAt;
+    const placeholderCreatedAt =
+      cutoffCreatedAt && localCalendarDate(new Date(cutoffCreatedAt)) === file.date
+        ? cutoffCreatedAt
+        : `${file.date}T00:00:00.000Z`;
     return {
       threadId,
       title: cachedThread?.title ?? threadId,
-      createdAt: cachedThread?.createdAt ?? `${file.date}T00:00:00.000Z`,
+      createdAt: cachedThread?.createdAt ?? placeholderCreatedAt,
       date: file.date,
       messages: [],
       source: "codex-local-session"

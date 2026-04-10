@@ -349,6 +349,82 @@ test("LocalSessionThreadSource preserves imported threads during unstable archiv
   }
 });
 
+test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff in limited runs", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-deferred-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T13:00:00.000Z", payload: { type: "user_message", message: "first new same-day session" } })
+      ].join("")
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T14-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T14:00:00.000Z", payload: { type: "user_message", message: "deferred new same-day session" } })
+      ].join("")
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      baseline: {
+        mode: "start_from_now",
+        effectiveFrom: date,
+        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
+        setAt: "2026-04-08T12:00:00.000Z"
+      }
+    });
+    const records = await source.collectRecordsByDate(date, 1);
+
+    assert.equal(records.length, 2);
+    assert.deepEqual(records.map((record) => record.sessionId), [
+      "019cecd5-ae16-7113-98d3-add9f999a47a",
+      "019cecd5-ae16-7113-98d3-add9f999a47b"
+    ]);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("discoverSessionFilesByDate ignores files removed during discovery", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-discovery-race-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const disappearingPath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      line({ type: "event_msg", payload: { type: "user_message", message: "may disappear" } })
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-01-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      line({ type: "event_msg", payload: { type: "user_message", message: "should remain" } })
+    );
+
+    const discoveryPromise = discoverSessionFilesByDate({ sessions: sessionsRoot }, date);
+    await import("node:fs/promises").then(({ unlink }) => unlink(disappearingPath).catch(() => undefined));
+    const files = await discoveryPromise;
+
+    assert.ok(files.length >= 1);
+    assert.ok(files.every((file) => file.sessionPath !== disappearingPath || file.stats.size > 0));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource reuses cached threads when file metadata is unchanged", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-"));
   const sessionsRoot = join(workspace, "sessions");
