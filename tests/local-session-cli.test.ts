@@ -284,6 +284,59 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
+test("importing local history for today clears the same-day cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-today-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const today = new Date().toISOString().slice(0, 10);
+  const cutoffCreatedAt = `${today}T12:00:00.000Z`;
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: today,
+      cutoffCreatedAt,
+      setAt: cutoffCreatedAt
+    });
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      today,
+      `rollout-${today}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${today}T09:00:00.000Z`, payload: { type: "user_message", message: "Import this pre-cutoff session." } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", today, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const refreshResult = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const refreshedDb = openDatabase(dbPath);
+    try {
+      const refreshedRepo = new SqliteRepository(refreshedDb);
+      assert.equal(refreshResult.threads_collected, 1);
+      assert.equal(refreshedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, null);
+      assert.equal(refreshedRepo.listThreadsByDate(today).length, 1);
+    } finally {
+      refreshedDb.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("unstable local sessions do not cause previously imported threads to disappear", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-preserve-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -450,6 +503,43 @@ test("deferred changed local sessions are reparsed on the next full import", asy
     } finally {
       db.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import local with a limit defers later malformed sessions instead of failing the batch", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-limit-defers-malformed-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "valid earlier session" } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      "{ bad json }\n"
+    );
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.threads_collected, 1);
+    assert.equal(result.partial_refresh, true);
+    assert.equal(result.remaining_thread_count, 1);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

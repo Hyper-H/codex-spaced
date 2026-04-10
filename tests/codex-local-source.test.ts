@@ -209,6 +209,35 @@ test("LocalSessionThreadSource compares same-day cutoff timestamps as instants",
   }
 });
 
+test("LocalSessionThreadSource de-duplicates sessions that exist in both roots", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dedupe-roots-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+  const contents = [
+    line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+    line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "same session in both roots" } })
+  ].join("");
+
+  try {
+    await writeSessionFile(sessionsRoot, date, fileName, contents);
+    await writeSessionFile(archivedRoot, date, fileName, contents);
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      archivedSessionsRoot: archivedRoot
+    });
+    const records = await source.collectRecordsByDate(date);
+
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.rootKind, "sessions");
+    assert.equal(records[0]?.sessionId, "019cecd5-ae16-7113-98d3-add9f999a47a");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource reuses cached threads when file metadata is unchanged", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-"));
   const sessionsRoot = join(workspace, "sessions");

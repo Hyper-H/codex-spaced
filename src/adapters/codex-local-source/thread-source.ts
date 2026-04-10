@@ -20,6 +20,57 @@ export interface LocalSessionSourceOptions extends DiscoveryOptions {
 export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   constructor(private readonly options: LocalSessionSourceOptions) {}
 
+  private deferredPlaceholderThread(
+    file: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
+    knownState?: LocalSessionImportState,
+    cachedThread?: Thread | null
+  ): Thread {
+    const threadId = knownState?.threadId ?? this.deriveThreadIdFromPath(file.sessionPath);
+    return {
+      threadId,
+      title: cachedThread?.title ?? threadId,
+      createdAt: cachedThread?.createdAt ?? `${file.date}T00:00:00.000Z`,
+      date: file.date,
+      messages: [],
+      source: "codex-local-session"
+    };
+  }
+
+  private deriveThreadIdFromPath(sessionPath: string): string {
+    const normalizedPath = sessionPath.replaceAll("\\", "/");
+    const filename = normalizedPath.split("/").pop()?.replace(/\.jsonl$/i, "") ?? normalizedPath;
+    const sessionIdMatch = filename.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)$/);
+    return sessionIdMatch ? sessionIdMatch[1]! : filename;
+  }
+
+  private choosePreferredRecord(current: LocalSessionThreadRecord, candidate: LocalSessionThreadRecord): LocalSessionThreadRecord {
+    if (current.rootKind !== candidate.rootKind) {
+      return current.rootKind === "sessions" ? current : candidate;
+    }
+    if (current.fileMtimeMs !== candidate.fileMtimeMs) {
+      return current.fileMtimeMs >= candidate.fileMtimeMs ? current : candidate;
+    }
+    if (current.fileSize !== candidate.fileSize) {
+      return current.fileSize >= candidate.fileSize ? current : candidate;
+    }
+    return current.sessionPath <= candidate.sessionPath ? current : candidate;
+  }
+
+  private dedupeRecords(records: LocalSessionThreadRecord[]): LocalSessionThreadRecord[] {
+    const ordered: LocalSessionThreadRecord[] = [];
+    const indexBySessionId = new Map<string, number>();
+    for (const record of records) {
+      const existingIndex = indexBySessionId.get(record.sessionId);
+      if (existingIndex === undefined) {
+        indexBySessionId.set(record.sessionId, ordered.length);
+        ordered.push(record);
+        continue;
+      }
+      ordered[existingIndex] = this.choosePreferredRecord(ordered[existingIndex]!, record);
+    }
+    return ordered;
+  }
+
   async collectByDate(date: string, limit?: number): Promise<Thread[]> {
     const records = await this.collectRecordsByDate(date, limit);
     return records.map((record) => record.thread);
@@ -54,18 +105,20 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const cachedThreadsById = this.options.loadCachedThreadsByDate
       ? new Map(this.options.loadCachedThreadsByDate(date).map((thread) => [thread.threadId, thread]))
       : this.options.cachedThreadsById;
-    const records = await Promise.all(files.map(async (file) => {
+    let remainingParseBudget = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
+    const records: LocalSessionThreadRecord[] = [];
+    for (const file of files) {
       const stable = isStableSessionFile(file.stats, this.options);
       const knownState = knownStatesByPath?.get(file.sessionPath);
       const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;
       if (!stable) {
         if (!knownState || !cachedThread) {
-          return null;
+          continue;
         }
         if (!this.shouldIncludeThread(cachedThread)) {
-          return null;
+          continue;
         }
-        return {
+        records.push({
           thread: cachedThread,
           sessionId: knownState.sessionId,
           rootKind: knownState.rootKind,
@@ -73,7 +126,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
           fileSize: knownState.fileSize,
           fileMtimeMs: knownState.fileMtimeMs,
           contentHash: knownState.contentHash
-        } satisfies LocalSessionThreadRecord;
+        } satisfies LocalSessionThreadRecord);
+        continue;
       }
       if (
         knownState &&
@@ -82,9 +136,9 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       ) {
         if (cachedThread) {
           if (!this.shouldIncludeThread(cachedThread)) {
-            return null;
+            continue;
           }
-          return {
+          records.push({
             thread: cachedThread,
             sessionId: knownState.sessionId,
             rootKind: knownState.rootKind,
@@ -92,18 +146,36 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
             fileSize: knownState.fileSize,
             fileMtimeMs: knownState.fileMtimeMs,
             contentHash: knownState.contentHash
-          } satisfies LocalSessionThreadRecord;
+          } satisfies LocalSessionThreadRecord);
+          continue;
         }
       }
+      if (remainingParseBudget <= 0) {
+        const deferredThread = this.deferredPlaceholderThread(file, knownState, cachedThread);
+        if (!this.shouldIncludeThread(deferredThread)) {
+          continue;
+        }
+        records.push({
+          thread: deferredThread,
+          sessionId: deferredThread.threadId,
+          rootKind: file.rootKind,
+          sessionPath: file.sessionPath,
+          fileSize: file.stats.size,
+          fileMtimeMs: file.stats.mtimeMs,
+          contentHash: knownState?.contentHash ?? ""
+        } satisfies LocalSessionThreadRecord);
+        continue;
+      }
+      remainingParseBudget -= 1;
       const sessionFile = await readSessionFile(file.sessionPath);
       const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
       if (!thread) {
-        return null;
+        continue;
       }
       if (!this.shouldIncludeThread(thread)) {
-        return null;
+        continue;
       }
-      return {
+      records.push({
         thread,
         sessionId: thread.threadId,
         rootKind: file.rootKind,
@@ -111,10 +183,10 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         fileSize: file.stats.size,
         fileMtimeMs: file.stats.mtimeMs,
         contentHash: sessionFile.contentHash
-      } satisfies LocalSessionThreadRecord;
-    }));
+      } satisfies LocalSessionThreadRecord);
+    }
 
-    return records.filter((record): record is LocalSessionThreadRecord => record !== null);
+    return this.dedupeRecords(records);
   }
 
   private shouldIncludeThread(thread: Thread): boolean {

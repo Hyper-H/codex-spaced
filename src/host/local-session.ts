@@ -264,12 +264,19 @@ export function updateHistoryImportBaseline(
   toDate = fromDate
 ): LocalSessionBaseline {
   const existing = repo.getLocalSessionBaseline();
-  if (existing && existing.effectiveFrom <= fromDate) {
+  const cutoffDate = existing?.cutoffCreatedAt ? localCalendarDate(new Date(existing.cutoffCreatedAt)) : null;
+  const includesCutoffDate = cutoffDate !== null && fromDate <= cutoffDate && toDate >= cutoffDate;
+  if (existing && existing.effectiveFrom <= fromDate && !includesCutoffDate) {
     return existing;
   }
-  const cutoffDate = existing?.cutoffCreatedAt ? localCalendarDate(new Date(existing.cutoffCreatedAt)) : null;
-  const preserveCutoff = cutoffDate !== null && !(fromDate <= cutoffDate && toDate >= cutoffDate);
-  const baseline = createHistoryImportBaseline(fromDate, nowIso(), preserveCutoff ? existing?.cutoffCreatedAt ?? null : null);
+  const effectiveFrom = existing && existing.effectiveFrom < fromDate
+    ? existing.effectiveFrom
+    : fromDate;
+  const baseline = createHistoryImportBaseline(
+    effectiveFrom,
+    nowIso(),
+    includesCutoffDate ? null : existing?.cutoffCreatedAt ?? null
+  );
   repo.setLocalSessionBaseline(baseline);
   return baseline;
 }

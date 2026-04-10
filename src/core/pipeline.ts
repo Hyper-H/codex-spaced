@@ -32,7 +32,7 @@ export async function collectThreads(
   assertValidDate(options.date);
   const withRecords = source as Partial<ThreadSourceWithRecords>;
   const allRecords = typeof withRecords.collectRecordsByDate === "function"
-    ? await withRecords.collectRecordsByDate(options.date)
+    ? await withRecords.collectRecordsByDate(options.date, options.limit)
     : null;
   const allThreads = allRecords ? allRecords.map((record) => record.thread) : await source.collectByDate(options.date);
   const existingDeferredExtractions = !options.dryRun
