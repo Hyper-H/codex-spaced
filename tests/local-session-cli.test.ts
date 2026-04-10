@@ -1181,6 +1181,40 @@ test("failed local-session run daily does not initialize the baseline", async ()
   }
 });
 
+test("failed refresh today does not initialize the baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-refresh-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = new Date().toISOString().slice(0, 10);
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      "{ bad json }\n"
+    );
+
+    await assert.rejects(
+      () => executeCli(
+        ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      )
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("first local-session run daily on a past date imports threads immediately", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-past-day-first-run-"));
   const sessionsRoot = join(workspace, "sessions");

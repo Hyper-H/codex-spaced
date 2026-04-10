@@ -193,7 +193,6 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         } satisfies LocalSessionThreadRecord);
         continue;
       }
-      remainingParseBudget -= 1;
       const sessionFile = await readSessionFile(file.sessionPath);
       const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
       if (!thread) {
@@ -202,6 +201,7 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       if (!this.shouldIncludeThread(thread)) {
         continue;
       }
+      remainingParseBudget -= 1;
       records.push({
         thread,
         sessionId: thread.threadId,

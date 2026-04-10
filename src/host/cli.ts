@@ -613,12 +613,6 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           },
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
-            const baselineRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
-            try {
-              ensureLocalSessionBaseline(baselineRuntime.repo, refreshDate);
-            } finally {
-              baselineRuntime.close();
-            }
             const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
             try {
               const result = await actionRuntime.app.runDaily({
@@ -630,6 +624,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               if (result.ankiSync) {
                 assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
               }
+              persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
             } finally {
               actionRuntime.close();
             }
@@ -792,9 +787,6 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      const baselineRuntime = createRuntime(paths, env, { baselineDate: date });
-      ensureLocalSessionBaseline(baselineRuntime.repo, date);
-      baselineRuntime.close();
       runtime = createRuntime(paths, env, { baselineDate: date });
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
@@ -804,6 +796,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
       }
+      persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
       return withDebug({
         ...serializeDailyRun(result),
         anki_sync: result.ankiSync
