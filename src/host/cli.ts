@@ -626,7 +626,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               if (result.ankiSync) {
                 assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
               }
-              if (actionRuntime.localSessionBaseline !== null) {
+              if (actionRuntime.localSessionBaseline !== null && actionRuntime.shouldPersistLocalSessionBaseline()) {
                 persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
               }
             } finally {
@@ -685,7 +685,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
-      if (!paths.useJsonInput && runtime.localSessionBaseline !== null) {
+      if (!paths.useJsonInput && runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
       }
       if (result.ankiSync) {
@@ -800,7 +800,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
       }
-      if (runtime.localSessionBaseline !== null) {
+      if (runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
       }
       return withDebug({

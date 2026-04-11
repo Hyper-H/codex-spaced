@@ -54,7 +54,8 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
   if (paths.useJsonInput) {
     return {
       source: new JsonThreadSource(paths.inputPath),
-      localSessionBaseline: null
+      localSessionBaseline: null,
+      shouldPersistLocalSessionBaseline: () => false
     };
   }
 
@@ -69,16 +70,16 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
   });
   if (
     options.allowHistory !== true &&
-    repo.hasLearningData() &&
-    repo.getLocalSessionBaseline() === null &&
     typeof options.baselineDate === "string" &&
     repo.listThreadsByDate(options.baselineDate).some((thread) => thread.source !== "codex-local-session")
   ) {
+    let shouldPersistBaseline = false;
     return {
       source: {
         collectByDate: async (date: string, limit?: number) => {
           const legacyThreads = repo.listThreadsByDate(date).filter((thread) => thread.source !== "codex-local-session");
           const localThreads = await localSource.collectByDate(date, limit);
+          shouldPersistBaseline = localThreads.length > 0 || legacyThreads.length === 0;
           const merged = [...legacyThreads, ...localThreads];
           const seen = new Set<string>();
           return merged
@@ -88,23 +89,25 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
                 return false;
               }
               seen.add(thread.threadId);
-              return true;
-            });
+                return true;
+              });
         }
       },
-      localSessionBaseline: null
+      localSessionBaseline: baseline,
+      shouldPersistLocalSessionBaseline: () => shouldPersistBaseline
     };
   }
   return {
     source: localSource,
-    localSessionBaseline: baseline
+    localSessionBaseline: baseline,
+    shouldPersistLocalSessionBaseline: () => true
   };
 }
 
 export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv, sourceOptions: RuntimeSourceOptions = {}) {
   const db = openDatabase(paths.dbPath);
   const repo = new SqliteRepository(db);
-  const { source, localSessionBaseline } = createThreadSource(paths, repo, sourceOptions);
+  const { source, localSessionBaseline, shouldPersistLocalSessionBaseline } = createThreadSource(paths, repo, sourceOptions);
   const writer = new FileArtifactWriter(paths.outputDir);
   const ankiConfig = getAnkiConfigFromEnv(env);
   const ankiSync = ankiConfig ? new AnkiAdapter(ankiConfig) : null;
@@ -116,6 +119,7 @@ export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv, sourc
     app,
     repo,
     localSessionBaseline,
+    shouldPersistLocalSessionBaseline,
     close: () => db.close()
   };
 }
