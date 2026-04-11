@@ -74,12 +74,31 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.listThreadsByDate(options.baselineDate).some((thread) => thread.source !== "codex-local-session")
   ) {
     let shouldPersistBaseline = false;
+    const buildLegacyRecords = (date: string) =>
+      repo.listThreadsByDate(date)
+        .filter((thread) => thread.source !== "codex-local-session")
+        .map((thread) => ({
+          thread,
+          sessionId: `legacy:${thread.threadId}`,
+          rootKind: "sessions" as const,
+          sessionPath: `legacy:${thread.threadId}`,
+          fileSize: 0,
+          fileMtimeMs: 0,
+          contentHash: ""
+        }));
     return {
       source: {
+        collectRecordsByDate: async (date: string, limit?: number) => {
+          const legacyRecords = buildLegacyRecords(date);
+          const localRecords = await localSource.collectRecordsByDate(date, limit);
+          shouldPersistBaseline = localRecords.length > 0 || legacyRecords.length > 0;
+          return [...legacyRecords, ...localRecords]
+            .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
+        },
         collectByDate: async (date: string, limit?: number) => {
-          const legacyThreads = repo.listThreadsByDate(date).filter((thread) => thread.source !== "codex-local-session");
+          const legacyThreads = buildLegacyRecords(date).map((record) => record.thread);
           const localThreads = await localSource.collectByDate(date, limit);
-          shouldPersistBaseline = localThreads.length > 0 || legacyThreads.length === 0;
+          shouldPersistBaseline = localThreads.length > 0 || legacyThreads.length > 0;
           const merged = [...legacyThreads, ...localThreads];
           const seen = new Set<string>();
           return merged
@@ -89,8 +108,8 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
                 return false;
               }
               seen.add(thread.threadId);
-                return true;
-              });
+              return true;
+            });
         }
       },
       localSessionBaseline: baseline,

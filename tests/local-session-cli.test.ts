@@ -328,7 +328,7 @@ test("dashboard today skips onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads until local-session baseline is initialized", async () => {
+test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -359,7 +359,7 @@ test("run daily preserves legacy imported threads until local-session baseline i
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 0);
       assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
     } finally {
       reopenedDb.close();
     }

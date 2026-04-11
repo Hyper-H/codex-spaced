@@ -101,10 +101,13 @@ export async function collectThreads(
   if (!options.dryRun) {
     repo.invalidateThreads(deferredThreadIds);
     repo.upsertThreads(threads);
-    if (selectedRecords.length > 0 || unchangedRecords.length > 0) {
+    const localSessionRecords = [
+      ...unchangedRecords,
+      ...selectedRecords
+    ].filter((record) => record.thread.source === "codex-local-session");
+    if (localSessionRecords.length > 0) {
       repo.saveLocalSessionImportStates(buildLocalSessionImportStates([
-        ...unchangedRecords,
-        ...selectedRecords
+        ...localSessionRecords
       ]));
     }
     await writer.write("raw", artifactFileName(options.date, options.limit, threads.map((thread) => thread.threadId), "raw"), threads);
