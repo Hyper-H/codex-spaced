@@ -261,10 +261,9 @@ export async function buildLocalSessionOnboardingData(
   const historyDays: LocalSessionEstimateDay[] = [];
 
   if (availableDates.length > 0) {
-    const source = createLocalSessionSource(paths, null, true);
     for (const date of [...availableDates].sort()) {
       try {
-        const preview = await previewDailyPipeline(source, { date });
+        const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
         if (preview.threads.length > 0) {
           historyDays.push(toEstimateDay(date, preview));
         }

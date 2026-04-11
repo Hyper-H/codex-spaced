@@ -209,6 +209,17 @@ test("LocalSessionThreadSource compares same-day cutoff timestamps as instants",
   }
 });
 
+test("normalizeSessionThread derives createdAt from the first transcript event instead of auxiliary timestamps", () => {
+  const thread = normalizeSessionThread("rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl", "2026-04-08", [
+    { type: "turn_context", timestamp: "2026-04-08T08:00:00.000Z", payload: { note: "not part of transcript" } },
+    { type: "event_msg", timestamp: "2026-04-08T10:00:00.000Z", payload: { type: "user_message", message: "real conversation starts here" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "assistant reply" }] } }
+  ]);
+
+  assert.ok(thread);
+  assert.equal(thread?.createdAt, "2026-04-08T10:00:00.000Z");
+});
+
 test("LocalSessionThreadSource de-duplicates sessions that exist in both roots", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-dedupe-roots-"));
   const sessionsRoot = join(workspace, "sessions");

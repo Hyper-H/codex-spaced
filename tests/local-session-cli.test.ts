@@ -488,6 +488,45 @@ test("dashboard today keeps onboarding available after a partial local import", 
   }
 });
 
+test("dashboard onboarding day estimates reuse live repo state after a partial import", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-partial-estimate-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    for (const suffix of ["a", "b"]) {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-2026-04-08T09-00-0${suffix === "a" ? "0" : "1"}-019cecd5-ae16-7113-98d3-add9f999a47${suffix}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${suffix}` } }),
+          line({ type: "event_msg", timestamp: `2026-04-08T09:00:0${suffix === "a" ? "0" : "1"}.000Z`, payload: { type: "user_message", message: `session ${suffix}` } })
+        ].join("")
+      );
+    }
+
+    await executeCli(
+      ["import", "local", "--date", date, "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ date: string; thread_count: number }> } | null };
+
+    assert.equal(result.onboarding?.history_days.length, 1);
+    assert.equal(result.onboarding?.history_days[0]?.date, date);
+    assert.equal(result.onboarding?.history_days[0]?.thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding skips corrupted history days instead of failing the page", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-corrupt-day-"));
   const sessionsRoot = join(workspace, "sessions");

@@ -109,7 +109,7 @@ function deriveTitle(messages: Message[], fallbackId: string): string {
 
 function deriveCreatedAt(events: unknown[], date: string): string {
   for (const event of events) {
-    const timestamp = topLevelTimestamp(event);
+    const timestamp = parseMessage(event) ? topLevelTimestamp(event) : null;
     if (timestamp) {
       return timestamp;
     }
