@@ -45,6 +45,11 @@ export class SqliteRepository implements RecallRepository {
     return Boolean(cardRow);
   }
 
+  hasLocalSessionImportData(): boolean {
+    const row = this.db.prepare(`SELECT 1 AS present FROM local_session_import_state LIMIT 1`).get() as Record<string, unknown> | undefined;
+    return Boolean(row);
+  }
+
   upsertThreads(threads: Thread[]): number {
     const statement = this.db.prepare(`
       INSERT INTO threads (thread_id, title, created_at, date, source, messages_json, collected_at)

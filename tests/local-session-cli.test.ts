@@ -451,6 +451,43 @@ test("dashboard onboarding omits days that only have unstable local sessions", a
   }
 });
 
+test("dashboard today keeps onboarding available after a partial local import", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-partial-import-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    for (const suffix of ["a", "b"]) {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-2026-04-08T09-00-0${suffix === "a" ? "0" : "1"}-019cecd5-ae16-7113-98d3-add9f999a47${suffix}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${suffix}` } }),
+          line({ type: "event_msg", timestamp: `2026-04-08T09:00:0${suffix === "a" ? "0" : "1"}.000Z`, payload: { type: "user_message", message: `session ${suffix}` } })
+        ].join("")
+      );
+    }
+
+    await executeCli(
+      ["import", "local", "--date", date, "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string } | null };
+
+    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding skips corrupted history days instead of failing the page", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-corrupt-day-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -519,6 +556,43 @@ test("dashboard today caps onboarding history to the recent window", async () =>
     assert.equal(result.onboarding?.history_days.length, 30);
     assert.equal(result.onboarding?.history_days[0]?.date, "2026-04-04");
     assert.equal(result.onboarding?.history_days.at(-1)?.date, "2026-03-06");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard onboarding ignores unreadable selected preview dates", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-selected-preview-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-08",
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "good day" } })
+      ].join("")
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      "2026-04-07",
+      "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      "{ bad json }\n"
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-09", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { selected_dates: string[]; preview: { total_days: number } | null; history_days: Array<{ date: string }> } | null };
+
+    assert.deepEqual(result.onboarding?.selected_dates ?? [], []);
+    assert.equal(result.onboarding?.preview, null);
+    assert.equal(result.onboarding?.history_days.length, 1);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

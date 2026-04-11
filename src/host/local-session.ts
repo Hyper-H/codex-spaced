@@ -275,10 +275,16 @@ export async function buildLocalSessionOnboardingData(
     historyDays.sort((left, right) => right.date.localeCompare(left.date));
   }
 
-  const uniqueSelectedDates = [...new Set(selectedDates)].sort();
-  const preview = uniqueSelectedDates.length > 0
-    ? await previewLocalSessionDates(paths, uniqueSelectedDates)
-    : null;
+  const selectableDates = new Set(availableDates);
+  const uniqueSelectedDates = [...new Set(selectedDates)].filter((date) => selectableDates.has(date)).sort();
+  let preview = null;
+  if (uniqueSelectedDates.length > 0) {
+    try {
+      preview = await previewLocalSessionDates(paths, uniqueSelectedDates);
+    } catch {
+      preview = null;
+    }
+  }
 
   return {
     mode: "local_session_onboarding",
