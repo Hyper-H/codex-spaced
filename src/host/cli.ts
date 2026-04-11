@@ -626,7 +626,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               if (result.ankiSync) {
                 assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
               }
-              persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
+              if (actionRuntime.localSessionBaseline !== null) {
+                persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
+              }
             } finally {
               actionRuntime.close();
             }
@@ -798,7 +800,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
       }
-      persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
+      if (runtime.localSessionBaseline !== null) {
+        persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
+      }
       return withDebug({
         ...serializeDailyRun(result),
         anki_sync: result.ankiSync

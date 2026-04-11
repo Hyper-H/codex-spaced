@@ -59,6 +59,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
   }
 
   const baseline = resolveLocalSessionBaseline(repo, options);
+  const localSource = new LocalSessionThreadSource({
+    sessionsRoot: paths.sessionsRoot,
+    archivedSessionsRoot: paths.archivedSessionsRoot,
+    baseline,
+    allowHistory: options.allowHistory === true,
+    loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
+    loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
+  });
   if (
     options.allowHistory !== true &&
     repo.hasLearningData() &&
@@ -68,20 +76,27 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
   ) {
     return {
       source: {
-        collectByDate: async (date: string) => repo.listThreadsByDate(date)
+        collectByDate: async (date: string, limit?: number) => {
+          const legacyThreads = repo.listThreadsByDate(date).filter((thread) => thread.source !== "codex-local-session");
+          const localThreads = await localSource.collectByDate(date, limit);
+          const merged = [...legacyThreads, ...localThreads];
+          const seen = new Set<string>();
+          return merged
+            .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.threadId.localeCompare(right.threadId))
+            .filter((thread) => {
+              if (seen.has(thread.threadId)) {
+                return false;
+              }
+              seen.add(thread.threadId);
+              return true;
+            });
+        }
       },
       localSessionBaseline: null
     };
   }
   return {
-    source: new LocalSessionThreadSource({
-      sessionsRoot: paths.sessionsRoot,
-      archivedSessionsRoot: paths.archivedSessionsRoot,
-      baseline,
-      allowHistory: options.allowHistory === true,
-      loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
-      loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
-    }),
+    source: localSource,
     localSessionBaseline: baseline
   };
 }
