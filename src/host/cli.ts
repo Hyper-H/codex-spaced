@@ -422,32 +422,26 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if ((command === "run daily" || command === "refresh today") && pipelineOptions.dryRun && existsSync(paths.dbPath) && !paths.useJsonInput) {
       stage = "collect";
       const preview = await previewLocalSessionDay(paths, date, {
+        force: command === "refresh today" || pipelineOptions.force,
         ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
       });
       return withDebug({
-        ...serializeDailyRun({
-          threadsCollected: preview.threads.length,
-          extractionsGenerated: preview.extractions.length,
-          cardsGenerated: preview.cards.length,
-          summary: preview.summary,
-          partialRefresh: preview.partialRefresh,
-          remainingThreadCount: preview.remainingThreadCount
-        }),
+        ...serializeDailyRun(preview),
         anki_sync: {
           status: "dry_run",
-          items: preview.cards.map((card) => ({
+          items: (preview.ankiSync?.items ?? []).map((card) => ({
             card_id: card.cardId,
-            note_id: card.ankiNoteId ?? null,
-            card_ids: card.ankiCardIds ?? [],
+            note_id: card.noteId ?? null,
+            card_ids: card.cardIds ?? [],
             result: null,
             error: null
           }))
         }
       }, debugEnabled, {
         ...resolvedDebugMeta,
-        threads_collected: preview.threads.length,
-        extractions_generated: preview.extractions.length,
-        cards_generated: preview.cards.length,
+        threads_collected: preview.threadsCollected,
+        extractions_generated: preview.extractionsGenerated,
+        cards_generated: preview.cardsGenerated,
         anki_sync_status: "dry_run",
         partial_refresh: preview.partialRefresh ?? false,
         remaining_thread_count: preview.remainingThreadCount ?? 0
@@ -458,23 +452,17 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "collect";
       const preview = await previewLocalSessionDay(paths, date, {
         allowHistory: true,
+        force: pipelineOptions.force,
         ...(typeof pipelineOptions.limit === "number" ? { limit: pipelineOptions.limit } : {})
       });
       return withDebug({
-        ...serializeDailyRun({
-          threadsCollected: preview.threads.length,
-          extractionsGenerated: preview.extractions.length,
-          cardsGenerated: preview.cards.length,
-          summary: preview.summary,
-          partialRefresh: preview.partialRefresh,
-          remainingThreadCount: preview.remainingThreadCount
-        }),
+        ...serializeDailyRun(preview),
         anki_sync: {
           status: "dry_run",
-          items: preview.cards.map((card) => ({
+          items: (preview.ankiSync?.items ?? []).map((card) => ({
             card_id: card.cardId,
-            note_id: card.ankiNoteId ?? null,
-            card_ids: card.ankiCardIds ?? [],
+            note_id: card.noteId ?? null,
+            card_ids: card.cardIds ?? [],
             result: null,
             error: null
           }))
@@ -482,9 +470,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       }, debugEnabled, {
         ...resolvedDebugMeta,
         import_mode: "single_day",
-        threads_collected: preview.threads.length,
-        extractions_generated: preview.extractions.length,
-        cards_generated: preview.cards.length,
+        threads_collected: preview.threadsCollected,
+        extractions_generated: preview.extractionsGenerated,
+        cards_generated: preview.cardsGenerated,
         anki_sync_status: "dry_run",
         partial_refresh: preview.partialRefresh ?? false,
         remaining_thread_count: preview.remainingThreadCount ?? 0

@@ -14,7 +14,7 @@ import { previewDailyPipeline, runDailyPipeline } from "../core/pipeline.js";
 import { discoverSessionFilesByDate } from "../adapters/codex-local-source/session-discovery.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { createHistoryImportBaseline, createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
-import { RuntimePaths } from "./runtime.js";
+import { createRuntime, RuntimePaths } from "./runtime.js";
 import { localCalendarDate } from "../core/time.js";
 import { openDatabase } from "../adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
@@ -155,31 +155,29 @@ export async function previewLocalSessionDates(
 export async function previewLocalSessionDay(
   paths: RuntimePaths,
   date: string,
-  options: { allowHistory?: boolean; limit?: number } = {}
+  options: { allowHistory?: boolean; force?: boolean; limit?: number } = {}
 ) {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-day-preview-"));
   const dbPath = join(workspace, "preview.db");
   await clonePreviewDatabase(paths.dbPath, dbPath);
-  const db = openDatabase(dbPath);
-  const repo = new SqliteRepository(db);
-  const writer = new NullWriter();
-  const source = createLocalSessionSource(
-    paths,
-    options.allowHistory === true ? null : (repo.getLocalSessionBaseline() ?? createStartFromNowBaseline(date, nowIso())),
-    options.allowHistory === true,
-    repo
-  );
+  const runtime = createRuntime({
+    ...paths,
+    dbPath
+  }, process.env, {
+    allowHistory: options.allowHistory === true,
+    baselineDate: date
+  });
 
   try {
-    return await runDailyPipeline(source, repo, writer, {
+    return await runtime.app.runDaily({
       date,
       dryRun: false,
-      force: false,
+      force: options.force === true,
       debug: false,
       ...(typeof options.limit === "number" ? { limit: options.limit } : {})
     });
   } finally {
-    db.close();
+    runtime.close();
     await rm(workspace, { recursive: true, force: true });
   }
 }
@@ -269,8 +267,13 @@ export async function buildLocalSessionOnboardingData(
     for (const date of [...availableDates].sort().reverse()) {
       try {
         const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
-        if (preview.threads.length > 0) {
-          historyDays.push(toEstimateDay(date, preview));
+        if (preview.threadsCollected > 0) {
+          historyDays.push({
+            date,
+            threadCount: preview.threadsCollected,
+            estimatedLearningPoints: preview.extractionsGenerated,
+            estimatedCards: preview.cardsGenerated
+          });
           if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
             break;
           }
