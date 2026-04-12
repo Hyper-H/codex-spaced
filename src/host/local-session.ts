@@ -165,7 +165,7 @@ export async function previewLocalSessionDay(
   const writer = new NullWriter();
   const source = createLocalSessionSource(
     paths,
-    options.allowHistory === true ? null : repo.getLocalSessionBaseline(),
+    options.allowHistory === true ? null : (repo.getLocalSessionBaseline() ?? createStartFromNowBaseline(date, nowIso())),
     options.allowHistory === true,
     repo
   );

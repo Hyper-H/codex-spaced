@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { localCalendarDate } from "../src/core/time.js";
 import { executeCli } from "../src/host/cli.js";
 import { CliExecutionError, serializeCliError } from "../src/host/errors.js";
+import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 
 function line(payload: unknown): string {
   return `${JSON.stringify(payload)}\n`;
@@ -403,6 +405,48 @@ test("run daily dry-run previews the current invocation on both fresh and warm d
       { ...freshPreview.result, summary: freshSummary },
       { ...warmPreview.result, summary: warmSummary }
     );
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("run daily dry-run on a warm legacy database uses the same start-from-now cutoff as the real command", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-warm-local-dry-run-"));
+  const dbPath = join(workspace, "test.db");
+  const outputDir = join(workspace, "out");
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = localCalendarDate();
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy thread",
+      createdAt: `${date}T08:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy import" }]
+    }]);
+    db.close();
+
+    await writeStableLocalSession(
+      sessionsRoot,
+      date,
+      `rollout-${date}T00-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T00:00:00.000Z`, payload: { type: "user_message", message: "pre-cutoff local session" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot, "--dry-run"],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    assert.equal(result.threads_collected, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
