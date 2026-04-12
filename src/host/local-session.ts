@@ -163,7 +163,12 @@ export async function previewLocalSessionDay(
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
   const writer = new NullWriter();
-  const source = createLocalSessionSource(paths, null, options.allowHistory === true, repo);
+  const source = createLocalSessionSource(
+    paths,
+    options.allowHistory === true ? null : repo.getLocalSessionBaseline(),
+    options.allowHistory === true,
+    repo
+  );
 
   try {
     return await runDailyPipeline(source, repo, writer, {
