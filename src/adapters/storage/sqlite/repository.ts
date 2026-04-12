@@ -28,6 +28,21 @@ function comparableSummary(summary: DailySummary) {
 export class SqliteRepository implements RecallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
+  private getProjectSetting<T>(key: string): T | null {
+    const row = this.db.prepare(`SELECT value_json FROM project_settings WHERE setting_key = ?`).get(key) as Record<string, unknown> | undefined;
+    return row ? fromJson<T>(String(row.value_json)) : null;
+  }
+
+  private setProjectSetting(key: string, value: unknown): void {
+    this.db.prepare(`
+      INSERT INTO project_settings (setting_key, value_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(setting_key) DO UPDATE SET
+        value_json = excluded.value_json,
+        updated_at = excluded.updated_at
+    `).run(key, toJson(value), nowIso());
+  }
+
   hasNonLocalThreads(): boolean {
     const row = this.db.prepare(`SELECT 1 AS present FROM threads WHERE source != 'codex-local-session' LIMIT 1`).get() as Record<string, unknown> | undefined;
     return Boolean(row);
@@ -53,6 +68,14 @@ export class SqliteRepository implements RecallRepository {
   hasLocalSessionImportData(): boolean {
     const row = this.db.prepare(`SELECT 1 AS present FROM local_session_import_state LIMIT 1`).get() as Record<string, unknown> | undefined;
     return Boolean(row);
+  }
+
+  getLocalSessionSetupAcknowledged(): boolean {
+    return this.getProjectSetting<boolean>("local_session_setup_acknowledged") === true;
+  }
+
+  setLocalSessionSetupAcknowledged(value: boolean): void {
+    this.setProjectSetting("local_session_setup_acknowledged", value);
   }
 
   upsertThreads(threads: Thread[]): number {

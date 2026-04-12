@@ -337,6 +337,37 @@ test("dashboard today keeps onboarding visible when only a baseline exists", asy
   }
 });
 
+test("dashboard today hides onboarding after start-from-now has been acknowledged", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-acknowledged-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: date,
+      cutoffCreatedAt: `${date}T12:00:00.000Z`,
+      setAt: `${date}T12:00:00.000Z`
+    });
+    repo.setLocalSessionSetupAcknowledged(true);
+    db.close();
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string } | null };
+
+    assert.equal(result.onboarding, null);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today shows onboarding when legacy learning data exists without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -776,6 +807,44 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
     ) as { threads_collected: number };
 
     assert.equal(result.threads_collected, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = new Date().toISOString().slice(0, 10);
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: `${date}T08:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    const result = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(result.threads_collected, 1);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+    } finally {
+      reopenedDb.close();
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

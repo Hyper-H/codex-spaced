@@ -104,6 +104,8 @@ export interface RecallRepository {
   clearSyncState(entityType: "daily_summary" | "card", entityId: string): void;
   getLocalSessionBaseline(): LocalSessionBaseline | null;
   setLocalSessionBaseline(baseline: LocalSessionBaseline): void;
+  getLocalSessionSetupAcknowledged(): boolean;
+  setLocalSessionSetupAcknowledged(value: boolean): void;
   getLocalSessionImportState(sessionId: string): LocalSessionImportState | null;
   saveLocalSessionImportStates(states: LocalSessionImportState[]): number;
   listLocalSessionImportStatesByDate(date: string): LocalSessionImportState[];

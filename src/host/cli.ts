@@ -277,7 +277,7 @@ function help(): string {
 
 function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
-  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "hasLearningData" | "hasLocalSessionImportData">
+  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "hasLearningData" | "hasLocalSessionImportData" | "getLocalSessionSetupAcknowledged">
 ): boolean {
   if (useJsonInput) {
     return false;
@@ -286,7 +286,7 @@ function shouldRenderLocalSessionOnboarding(
   if (baseline === null) {
     return true;
   }
-  return !repo.hasLearningData() && !repo.hasLocalSessionImportData();
+  return !repo.hasLearningData() && !repo.hasLocalSessionImportData() && !repo.getLocalSessionSetupAcknowledged();
 }
 
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
@@ -623,6 +623,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             const baselineRuntime = createRuntime(paths, env, { baselineDate: date });
             try {
               setLocalSessionBaselineToNow(baselineRuntime.repo);
+              baselineRuntime.repo.setLocalSessionSetupAcknowledged(true);
             } finally {
               baselineRuntime.close();
             }
@@ -666,14 +667,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               if (result.ankiSync) {
                 assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
               }
-              if (
-                actionRuntime.localSessionBaseline !== null &&
-                (
-                  !actionRuntime.repo.hasLearningData() ||
-                  actionRuntime.repo.getLocalSessionBaseline() !== null ||
-                  actionRuntime.repo.listLocalSessionImportStatesByDate(refreshDate).length > 0
-                )
-              ) {
+              if (actionRuntime.localSessionBaseline !== null && actionRuntime.shouldPersistLocalSessionBaseline()) {
                 persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
               }
             } finally {
@@ -847,14 +841,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
       }
-      if (
-        runtime.localSessionBaseline !== null &&
-        (
-          !runtime.repo.hasLearningData() ||
-          runtime.repo.getLocalSessionBaseline() !== null ||
-          runtime.repo.listLocalSessionImportStatesByDate(date).length > 0
-        )
-      ) {
+      if (runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
       }
       return withDebug({
