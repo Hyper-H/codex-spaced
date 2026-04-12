@@ -28,6 +28,11 @@ function comparableSummary(summary: DailySummary) {
 export class SqliteRepository implements RecallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
+  hasNonLocalThreads(): boolean {
+    const row = this.db.prepare(`SELECT 1 AS present FROM threads WHERE source != 'codex-local-session' LIMIT 1`).get() as Record<string, unknown> | undefined;
+    return Boolean(row);
+  }
+
   hasLearningData(): boolean {
     const threadRow = this.db.prepare(`SELECT 1 AS present FROM threads LIMIT 1`).get() as Record<string, unknown> | undefined;
     if (threadRow) {

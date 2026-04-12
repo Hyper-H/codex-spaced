@@ -629,6 +629,52 @@ test("dashboard today caps onboarding history to the recent window", async () =>
   }
 });
 
+test("dashboard onboarding fills its history window with valid importable days", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-window-valid-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const start = new Date("2026-03-01T00:00:00.000Z");
+
+  try {
+    for (let index = 0; index < 35; index += 1) {
+      const current = new Date(start);
+      current.setUTCDate(current.getUTCDate() + index);
+      const date = current.toISOString().slice(0, 10);
+      if (index < 5) {
+        await writeStableSessionFile(
+          sessionsRoot,
+          date,
+          `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999bad${index}.jsonl`,
+          "{ bad json }\n"
+        );
+        continue;
+      }
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999ok${index}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999ok${index}` } }),
+          line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: `history day ${index}` } })
+        ].join("")
+      );
+    }
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-09", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ date: string }> } | null };
+
+    assert.equal(result.onboarding?.history_days.length, 30);
+    assert.equal(result.onboarding?.history_days[0]?.date, "2026-04-04");
+    assert.equal(result.onboarding?.history_days.at(-1)?.date, "2026-03-06");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding ignores unreadable selected preview dates", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-selected-preview-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1175,6 +1221,55 @@ test("import history does not advance the baseline when any selected day is part
       assert.equal(repo.getLocalSessionBaseline(), null);
     } finally {
       db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import history preserves legacy rows on later selected days even when the first day is local-only", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-legacy-later-selected-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const firstDate = "2026-04-07";
+  const laterDate = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: "2026-04-08T09:00:00.000Z",
+      date: laterDate,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import on later date" }]
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      firstDate,
+      "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-07T09:00:00.000Z", payload: { type: "user_message", message: "new local history day" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "history", "--from", firstDate, "--to", laterDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.listThreadsByDate(laterDate).some((thread) => thread.threadId === "legacy-thread"), true);
+    } finally {
+      reopenedDb.close();
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });

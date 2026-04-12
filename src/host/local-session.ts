@@ -257,15 +257,18 @@ export async function buildLocalSessionOnboardingData(
   historyWindowDays = Number.POSITIVE_INFINITY,
   selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
-  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, historyWindowDays);
+  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, Number.POSITIVE_INFINITY);
   const historyDays: LocalSessionEstimateDay[] = [];
 
   if (availableDates.length > 0) {
-    for (const date of [...availableDates].sort()) {
+    for (const date of [...availableDates].sort().reverse()) {
       try {
         const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
         if (preview.threads.length > 0) {
           historyDays.push(toEstimateDay(date, preview));
+          if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
+            break;
+          }
         }
       } catch {
         continue;

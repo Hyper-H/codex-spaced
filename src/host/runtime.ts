@@ -69,8 +69,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
   });
   if (
-    typeof options.baselineDate === "string" &&
-    repo.listThreadsByDate(options.baselineDate).some((thread) => thread.source !== "codex-local-session")
+    repo.hasNonLocalThreads()
   ) {
     let shouldPersistBaseline = false;
     const buildLegacyRecords = (date: string) =>
