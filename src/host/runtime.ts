@@ -1,5 +1,5 @@
 import { AnkiAdapter, getAnkiConfigFromEnv } from "../adapters/anki/client.js";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { FileArtifactWriter } from "../adapters/artifacts/file-artifact-writer.js";
 import { createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
@@ -69,7 +69,6 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
   });
   if (
-    options.allowHistory !== true &&
     typeof options.baselineDate === "string" &&
     repo.listThreadsByDate(options.baselineDate).some((thread) => thread.source !== "codex-local-session")
   ) {
@@ -146,19 +145,22 @@ export function createRuntime(paths: RuntimePaths, env: NodeJS.ProcessEnv, sourc
 export function defaultPaths(date: string, overrides: Record<string, string | boolean>) {
   const codexRoot = defaultCodexRoot();
   const useJsonInput = typeof overrides.input === "string";
+  const sessionsRoot =
+    typeof overrides["sessions-root"] === "string"
+      ? String(overrides["sessions-root"])
+      : join(codexRoot, "sessions");
   return {
     inputPath:
       useJsonInput
         ? String(overrides.input)
         : join(codexRoot, "sessions"),
-    sessionsRoot:
-      typeof overrides["sessions-root"] === "string"
-        ? String(overrides["sessions-root"])
-        : join(codexRoot, "sessions"),
+    sessionsRoot,
     archivedSessionsRoot:
       typeof overrides["archived-sessions-root"] === "string"
         ? String(overrides["archived-sessions-root"])
-        : join(codexRoot, "archived_sessions"),
+        : typeof overrides["sessions-root"] === "string"
+          ? join(dirname(sessionsRoot), "archived_sessions")
+          : join(codexRoot, "archived_sessions"),
     dbPath:
       typeof overrides.db === "string"
         ? String(overrides.db)

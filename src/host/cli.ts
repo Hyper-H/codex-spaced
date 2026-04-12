@@ -279,9 +279,7 @@ function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
   repo: Pick<RecallRepository, "getLocalSessionBaseline" | "hasLearningData" | "hasLocalSessionImportData">
 ): boolean {
-  return !useJsonInput &&
-    repo.getLocalSessionBaseline() === null &&
-    (!repo.hasLearningData() || repo.hasLocalSessionImportData());
+  return !useJsonInput && repo.getLocalSessionBaseline() === null;
 }
 
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
