@@ -368,7 +368,7 @@ test("dashboard today hides onboarding after start-from-now has been acknowledge
   }
 });
 
-test("dashboard today shows onboarding when legacy learning data exists without a local-session baseline", async () => {
+test("dashboard today skips onboarding when legacy learning data exists without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -409,10 +409,10 @@ test("dashboard today shows onboarding when legacy learning data exists without 
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { onboarding: { mode: string } | null; summary: { title: string } | null; snapshot_path: string };
 
-    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+    assert.equal(result.onboarding, null);
     assert.equal(result.summary?.title, `Daily Learning Log - ${date}`);
     const html = await readFile(result.snapshot_path, "utf8");
-    assert.match(html, /Codex Recall Setup/);
+    assert.doesNotMatch(html, /Codex Recall Setup/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

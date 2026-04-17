@@ -71,7 +71,7 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       createdAt: cachedThread?.createdAt ?? placeholderCreatedAt,
       date: file.date,
       messages: [],
-      source: "codex-local-session"
+      source: "codex-local-session-placeholder"
     };
   }
 

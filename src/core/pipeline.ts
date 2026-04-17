@@ -35,9 +35,14 @@ export async function collectThreads(
     ? await withRecords.collectRecordsByDate(options.date, options.limit)
     : null;
   const allThreads = allRecords ? allRecords.map((record) => record.thread) : await source.collectByDate(options.date);
+  const placeholderThreadIds = new Set(
+    allThreads
+      .filter((thread) => thread.source === "codex-local-session-placeholder")
+      .map((thread) => thread.threadId)
+  );
   const existingDeferredExtractions = !options.dryRun
     ? repo.listExtractionsByThreadIds(
-        allThreads
+      allThreads
           .map((thread) => thread.threadId)
           .filter((threadId) => {
             const existing = repo.listThreadsByDate(options.date).find((thread) => thread.threadId === threadId);
@@ -62,13 +67,14 @@ export async function collectThreads(
   const forceRefreshOrder = options.force
     ? new Map(repo.listThreadsForForceRefresh(options.date).map((thread, index) => [thread.threadId, index]))
     : null;
+  const realThreads = allThreads.filter((thread) => !placeholderThreadIds.has(thread.threadId));
   const candidateThreads = options.force
-    ? [...allThreads].sort(
+    ? [...realThreads].sort(
         (left, right) =>
           (forceRefreshOrder?.get(left.threadId) ?? -1) -
           (forceRefreshOrder?.get(right.threadId) ?? -1)
       )
-    : allThreads.filter((thread) => {
+    : realThreads.filter((thread) => {
         const existing = existingById.get(thread.threadId);
         if (!existing) {
           return true;
@@ -92,10 +98,13 @@ export async function collectThreads(
     ? allRecords.filter((record) => !candidateThreadIds.has(record.thread.threadId))
     : [];
   const deferredThreadIds = typeof options.limit === "number"
-    ? candidateThreads.slice(options.limit).map((thread) => thread.threadId)
+    ? [...new Set([
+        ...candidateThreads.slice(options.limit).map((thread) => thread.threadId),
+        ...placeholderThreadIds
+      ])]
     : [];
   const remainingThreadCount = typeof options.limit === "number"
-    ? Math.max(0, candidateThreads.length - threads.length)
+    ? deferredThreadIds.length
     : 0;
 
   if (!options.dryRun) {

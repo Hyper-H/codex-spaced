@@ -284,7 +284,7 @@ function shouldRenderLocalSessionOnboarding(
   }
   const baseline = repo.getLocalSessionBaseline();
   if (baseline === null) {
-    return true;
+    return !repo.hasLearningData() || repo.hasLocalSessionImportData();
   }
   return !repo.hasLearningData() && !repo.hasLocalSessionImportData() && !repo.getLocalSessionSetupAcknowledged();
 }

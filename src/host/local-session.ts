@@ -165,8 +165,9 @@ export async function previewLocalSessionDay(
   await clonePreviewDatabase(paths.dbPath, dbPath);
   const runtime = createRuntime({
     ...paths,
-    dbPath
-  }, process.env, {
+    dbPath,
+    outputDir: workspace
+  }, { ...process.env, ANKI_CONNECT_DISABLED: "1" }, {
     allowHistory: options.allowHistory === true,
     baselineDate: date
   });
