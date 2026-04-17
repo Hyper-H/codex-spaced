@@ -418,7 +418,7 @@ test("dashboard today shows onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
+test("run daily preserves legacy imported threads without initializing a local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -449,7 +449,7 @@ test("run daily preserves legacy imported threads while initializing the first l
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 0);
       assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
     } finally {
       reopenedDb.close();
     }
@@ -812,7 +812,7 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
-test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
+test("refresh today preserves migrated legacy threads without initializing a local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -841,7 +841,7 @@ test("refresh today initializes the first local-session cutoff on migrated datab
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
     } finally {
       reopenedDb.close();
     }

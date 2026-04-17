@@ -110,33 +110,36 @@ export async function previewLocalSessionDates(
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-"));
   const dbPath = join(workspace, "preview.db");
   await clonePreviewDatabase(paths.dbPath, dbPath);
-  const db = openDatabase(dbPath);
-  const repo = new SqliteRepository(db);
-  const source = createLocalSessionSource(paths, null, true, repo);
-  const writer = new NullWriter();
+  const runtime = createRuntime({
+    ...paths,
+    dbPath
+  }, process.env, {
+    allowHistory: true,
+    ...(normalizedDates[0] ? { baselineDate: normalizedDates[0] } : {})
+  });
 
   try {
     for (const date of normalizedDates) {
-      const preview = await runDailyPipeline(source, repo, writer, {
+      const preview = await runtime.app.runDaily({
         date,
         dryRun: false,
         force: false,
         debug: false,
         ...(typeof limit === "number" ? { limit } : {})
       });
-      const touchedCards = repo.listCardsTouchedOnDate(date);
+      const touchedCards = runtime.repo.listCardsTouchedOnDate(date);
       for (const card of touchedCards) {
         uniqueCardIds.add(card.cardId);
       }
       days.push({
         date,
-        threadCount: preview.threads.length,
-        estimatedLearningPoints: preview.extractions.reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
+        threadCount: preview.threadsCollected,
+        estimatedLearningPoints: preview.extractionsGenerated,
         estimatedCards: touchedCards.length
       });
     }
   } finally {
-    db.close();
+    runtime.close();
     await rm(workspace, { recursive: true, force: true });
   }
 
