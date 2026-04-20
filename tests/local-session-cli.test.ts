@@ -449,7 +449,7 @@ test("dashboard today skips onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads without initializing a local-session cutoff", async () => {
+test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -480,7 +480,7 @@ test("run daily preserves legacy imported threads without initializing a local-s
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 0);
       assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
     } finally {
       reopenedDb.close();
     }
@@ -843,7 +843,7 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
-test("refresh today preserves migrated legacy threads without initializing a local-session cutoff", async () => {
+test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -872,7 +872,7 @@ test("refresh today preserves migrated legacy threads without initializing a loc
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
     } finally {
       reopenedDb.close();
     }
@@ -1550,7 +1550,7 @@ test("failed local-session run daily does not initialize the baseline", async ()
   }
 });
 
-test("failed refresh today does not initialize the baseline", async () => {
+test("failed refresh today due to parse errors does not initialize the baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-refresh-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1580,6 +1580,77 @@ test("failed refresh today does not initialize the baseline", async () => {
       db.close();
     }
   } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("failed refresh today after a successful local import still persists the cutoff", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-refresh-sync-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.saveCards([{
+      cardId: "card_sync_failure",
+      canonicalKey: "refresh sync failure keeps cutoff",
+      question: "Why keep the first cutoff after a refresh sync failure?",
+      answer: "So later retries do not reclassify same-day sessions as old history.",
+      keyPoints: ["Persist cutoff before sync failure surfaces"],
+      tags: ["retry"],
+      sourceThreadId: "seed-thread",
+      sourceThreadIds: ["seed-thread"],
+      firstLearnedAt: date,
+      reviewStage: 0,
+      lastReviewedAt: null,
+      nextReviewAt: date,
+      difficulty: "good",
+      status: "active"
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T23-59-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "successful local import before sync failure" } })
+      ].join("")
+    );
+
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
+      if (payload.action === "deckNames") {
+        return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+    };
+
+    await withMockedNow("2026-04-10T12:00:00.000Z", async () => {
+      await assert.rejects(
+        () => executeCli(
+          ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+          { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+        )
+      );
+      return Promise.resolve();
+    });
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
     await rm(workspace, { recursive: true, force: true });
   }
 });

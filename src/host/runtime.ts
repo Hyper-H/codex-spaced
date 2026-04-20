@@ -89,14 +89,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
         collectRecordsByDate: async (date: string, limit?: number) => {
           const legacyRecords = buildLegacyRecords(date);
           const localRecords = await localSource.collectRecordsByDate(date, limit);
-          shouldPersistBaseline = localRecords.length > 0;
+          shouldPersistBaseline = localRecords.length > 0 || legacyRecords.length > 0;
           return [...legacyRecords, ...localRecords]
             .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
         },
         collectByDate: async (date: string, limit?: number) => {
           const legacyThreads = buildLegacyRecords(date).map((record) => record.thread);
           const localThreads = await localSource.collectByDate(date, limit);
-          shouldPersistBaseline = localThreads.length > 0;
+          shouldPersistBaseline = localThreads.length > 0 || legacyThreads.length > 0;
           const merged = [...legacyThreads, ...localThreads];
           const seen = new Set<string>();
           return merged

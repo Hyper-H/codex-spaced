@@ -826,11 +826,11 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         date,
         force: true
       });
-      if (result.ankiSync) {
-        assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
-      }
       if (runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
+      }
+      if (result.ankiSync) {
+        assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
       }
       return withDebug({
         ...serializeDailyRun(result),
