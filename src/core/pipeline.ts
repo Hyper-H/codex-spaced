@@ -89,13 +89,13 @@ export async function collectThreads(
   const threads = typeof options.limit === "number"
     ? candidateThreads.slice(0, options.limit)
     : candidateThreads;
-  const selectedThreadIds = new Set(threads.map((thread) => thread.threadId));
-  const candidateThreadIds = new Set(candidateThreads.map((thread) => thread.threadId));
+  const selectedThreadRefs = new Set(threads);
+  const candidateThreadRefs = new Set(candidateThreads);
   const selectedRecords = allRecords
-    ? allRecords.filter((record) => selectedThreadIds.has(record.thread.threadId))
+    ? allRecords.filter((record) => selectedThreadRefs.has(record.thread))
     : [];
   const unchangedRecords = allRecords
-    ? allRecords.filter((record) => !candidateThreadIds.has(record.thread.threadId))
+    ? allRecords.filter((record) => !candidateThreadRefs.has(record.thread))
     : [];
   const deferredThreadIds = typeof options.limit === "number"
     ? [...new Set([

@@ -9,13 +9,58 @@ import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { RecallApp } from "../src/host/app.js";
 import { collectThreads, extractThreads, previewDailyPipeline, runDailyPipeline } from "../src/core/pipeline.js";
-import { ArtifactWriter } from "../src/core/contracts.js";
+import { ArtifactWriter, LocalSessionThreadRecord } from "../src/core/contracts.js";
 
 class MemoryWriter implements ArtifactWriter {
   public readonly writes: Array<{ kind: string; name: string; payload: unknown }> = [];
 
   async write(kind: "raw" | "extracted" | "summaries" | "cards" | "sync" | "automation", name: string, payload: unknown): Promise<void> {
     this.writes.push({ kind, name, payload });
+  }
+}
+
+class MixedRecordSource {
+  async collectByDate(_date: string) {
+    return [];
+  }
+
+  async collectRecordsByDate(_date: string, _limit?: number): Promise<LocalSessionThreadRecord[]> {
+    const legacyThread = {
+      threadId: "shared-thread",
+      title: "Legacy thread",
+      createdAt: "2026-04-03T09:00:00.000Z",
+      date: "2026-04-03",
+      source: "codex-export",
+      messages: [{ role: "user" as const, content: "legacy" }]
+    };
+    const localThread = {
+      threadId: "shared-thread",
+      title: "Local thread",
+      createdAt: "2026-04-03T10:00:00.000Z",
+      date: "2026-04-03",
+      source: "codex-local-session",
+      messages: [{ role: "user" as const, content: "local" }]
+    };
+    return [
+      {
+        thread: legacyThread,
+        sessionId: "legacy:shared-thread",
+        rootKind: "sessions",
+        sessionPath: "legacy:shared-thread",
+        fileSize: 0,
+        fileMtimeMs: 0,
+        contentHash: ""
+      },
+      {
+        thread: localThread,
+        sessionId: "local-session-id",
+        rootKind: "sessions",
+        sessionPath: "C:\\temp\\local-session.jsonl",
+        fileSize: 123,
+        fileMtimeMs: 456,
+        contentHash: "local"
+      }
+    ];
   }
 }
 
@@ -134,6 +179,32 @@ test("collectThreads batches through unseen threads when limit is used repeatedl
       limit: 2
     });
     assert.deepEqual(secondBatch.threads.map((thread) => thread.threadId), ["t3"]);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("collectThreads matches selected local-session records by record identity", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-record-identity-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+
+  try {
+    const source = new MixedRecordSource();
+    const result = await collectThreads(source, repo, writer, {
+      date: "2026-04-03",
+      dryRun: false,
+      force: true,
+      debug: false,
+      limit: 1
+    });
+
+    assert.equal(result.threads.length, 1);
+    assert.equal(result.threads[0]?.source, "codex-export");
+    assert.equal(repo.listLocalSessionImportStatesByDate("2026-04-03").length, 0);
   } finally {
     db.close();
     await rm(workspace, { recursive: true, force: true });
