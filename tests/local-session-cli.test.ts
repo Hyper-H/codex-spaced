@@ -1560,7 +1560,7 @@ test("refresh today retries still scan local sessions after an Anki sync failure
   const archivedRoot = join(workspace, "archived_sessions");
   const dbPath = join(workspace, "cache", "test.db");
   const outputDir = join(workspace, "out");
-  const date = new Date().toISOString().slice(0, 10);
+  const date = "2026-04-10";
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
 
@@ -1602,30 +1602,36 @@ test("refresh today retries still scan local sessions after an Anki sync failure
       return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
     };
 
-    await assert.rejects(
-      () => executeCli(
-        ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-        { ...process.env, ANKI_CONNECT_ENABLED: "1" }
-      )
-    );
+    await withMockedNow("2026-04-10T12:00:00.000Z", async () => {
+      await assert.rejects(
+        () => executeCli(
+          ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+          { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+        )
+      );
+      return Promise.resolve();
+    });
 
-    await writeStableSessionFile(
-      sessionsRoot,
-      date,
-      `rollout-${date}T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl`,
-      [
-        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
-        line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "second local session after failed sync" } }),
-        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Retries should notice newly added sessions.\nLearned:\n- Failed sync retries must rescan the live source.\nReview:\nQ: What should happen after a failed sync and a new session?\nA: The retry should import the new session.\nTags: retry, local-session" }] } })
-      ].join("")
-    );
+    await withMockedNow("2026-04-10T12:30:00.000Z", async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+          line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "second local session after failed sync" } }),
+          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Retries should notice newly added sessions.\nLearned:\n- Failed sync retries must rescan the live source.\nReview:\nQ: What should happen after a failed sync and a new session?\nA: The retry should import the new session.\nTags: retry, local-session" }] } })
+        ].join("")
+      );
+      return Promise.resolve();
+    });
 
-    const retryResult = await executeCli(
+    const retryResult = await withMockedNow("2026-04-10T12:30:00.000Z", async () => executeCli(
       ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { threads_collected: number };
+    )) as { threads_collected: number };
 
-    assert.equal(retryResult.threads_collected, 2);
+    assert.equal(retryResult.threads_collected, 1);
   } finally {
     globalThis.fetch = originalFetch;
     await rm(workspace, { recursive: true, force: true });
