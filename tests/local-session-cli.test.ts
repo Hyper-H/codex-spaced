@@ -116,6 +116,37 @@ test("import history dry-run previews local session estimates without JSON input
   }
 });
 
+test("import history dry-run does not write artifacts into the real output directory", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-preview-artifacts-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "artifact preview should stay isolated" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--dry-run", "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    );
+
+    assert.equal(existsSync(join(outputDir, "raw")), false);
+    assert.equal(existsSync(join(outputDir, "extracted")), false);
+    assert.equal(existsSync(join(outputDir, "cards")), false);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("custom sessions-root override does not pull in the default archived session root", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-custom-root-"));
   const customCodexRoot = join(workspace, "custom-codex");

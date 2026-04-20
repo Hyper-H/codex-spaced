@@ -112,8 +112,9 @@ export async function previewLocalSessionDates(
   await clonePreviewDatabase(paths.dbPath, dbPath);
   const runtime = createRuntime({
     ...paths,
-    dbPath
-  }, process.env, {
+    dbPath,
+    outputDir: workspace
+  }, { ...process.env, ANKI_CONNECT_DISABLED: "1" }, {
     allowHistory: true,
     ...(normalizedDates[0] ? { baselineDate: normalizedDates[0] } : {})
   });
