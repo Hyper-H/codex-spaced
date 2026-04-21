@@ -429,7 +429,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         ...serializeDailyRun(preview),
         anki_sync: {
           status: "dry_run",
-          items: (preview.ankiSync?.items ?? []).map((card) => ({
+          items: (preview.ankiSync?.items ?? []).map((card: { cardId: string; noteId: string | null; cardIds: string[] }) => ({
             card_id: card.cardId,
             note_id: card.noteId ?? null,
             card_ids: card.cardIds ?? [],
@@ -459,7 +459,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         ...serializeDailyRun(preview),
         anki_sync: {
           status: "dry_run",
-          items: (preview.ankiSync?.items ?? []).map((card) => ({
+          items: (preview.ankiSync?.items ?? []).map((card: { cardId: string; noteId: string | null; cardIds: string[] }) => ({
             card_id: card.cardId,
             note_id: card.noteId ?? null,
             card_ids: card.cardIds ?? [],
