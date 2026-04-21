@@ -1550,6 +1550,42 @@ test("failed local-session run daily does not initialize the baseline", async ()
   }
 });
 
+test("collect persists the first local-session cutoff on a fresh database", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-collect-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = new Date().toISOString().slice(0, 10);
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T23-59-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "collect should persist the first cutoff" } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["collect", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("failed refresh today due to parse errors does not initialize the baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-refresh-baseline-"));
   const sessionsRoot = join(workspace, "sessions");

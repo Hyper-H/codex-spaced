@@ -501,6 +501,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "collect") {
       stage = "collect";
       const threads = await app.collect(pipelineOptions);
+      if (!paths.useJsonInput && runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
+        persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
+      }
       counts.threads_collected = threads.length;
       return withDebug(threads.map(serializeThread), debugEnabled, {
         ...resolvedDebugMeta,
