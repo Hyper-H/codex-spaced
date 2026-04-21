@@ -412,6 +412,105 @@ test("LocalSessionThreadSource preserves imported threads during unstable archiv
   }
 });
 
+test("LocalSessionThreadSource returns unstable cached sessions as placeholders", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-cached-placeholder-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await mkdir(dirPath, { recursive: true });
+    const sessionPath = join(dirPath, "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl");
+    await writeFile(
+      sessionPath,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "active unstable session" } })
+      ].join(""),
+      "utf8"
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      knownStatesByPath: new Map([[
+        sessionPath,
+        {
+          sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          rootKind: "sessions",
+          sessionPath,
+          date,
+          fileSize: 123,
+          fileMtimeMs: 456,
+          contentHash: "cached-hash",
+          firstSeenAt: "2026-04-08T09:00:00.000Z",
+          lastSeenAt: "2026-04-08T09:00:00.000Z",
+          importedAt: "2026-04-08T09:00:00.000Z"
+        }
+      ]]),
+      cachedThreadsById: new Map([[
+        "019cecd5-ae16-7113-98d3-add9f999a47a",
+        {
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          title: "Cached unstable thread",
+          createdAt: "2026-04-08T09:00:00.000Z",
+          date,
+          source: "codex-local-session",
+          messages: [{ role: "user", content: "cached unstable thread" }]
+        }
+      ]])
+    });
+
+    const records = await source.collectRecordsByDate(date);
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.thread.source, "codex-local-session-placeholder");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("LocalSessionThreadSource prefers a stable duplicate-root file over a fresher unstable copy", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dedupe-stable-first-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl";
+
+  try {
+    const activePath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "unstable active copy" } })
+      ].join("")
+    );
+    const archivedPath = await writeSessionFile(
+      archivedRoot,
+      date,
+      fileName,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "stable archived copy" } })
+      ].join("")
+    );
+    await utimes(activePath, new Date(), new Date());
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      archivedSessionsRoot: archivedRoot
+    });
+    const records = await source.collectRecordsByDate(date);
+
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.sessionPath, archivedPath);
+    assert.equal(records[0]?.thread.messages[0]?.content, "stable archived copy");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff in limited runs", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-deferred-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");

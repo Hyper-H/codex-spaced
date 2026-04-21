@@ -24,6 +24,11 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     current: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
     candidate: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number]
   ) {
+    const currentStable = isStableSessionFile(current.stats, this.options);
+    const candidateStable = isStableSessionFile(candidate.stats, this.options);
+    if (currentStable !== candidateStable) {
+      return currentStable ? current : candidate;
+    }
     if (current.stats.mtimeMs !== candidate.stats.mtimeMs) {
       return current.stats.mtimeMs >= candidate.stats.mtimeMs ? current : candidate;
     }
@@ -175,7 +180,7 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         ?? knownStatesBySessionId?.get(this.deriveThreadIdFromPath(file.sessionPath));
       const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;
       if (!stable) {
-        const deferredThread = cachedThread ?? this.deferredPlaceholderThread(file, knownState, cachedThread);
+        const deferredThread = this.deferredPlaceholderThread(file, knownState, cachedThread);
         if (!this.shouldIncludeThread(deferredThread)) {
           continue;
         }
