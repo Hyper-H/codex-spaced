@@ -281,32 +281,50 @@ export async function buildLocalSessionOnboardingData(
   historyWindowDays = Number.POSITIVE_INFINITY,
   selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
-  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, historyWindowDays);
+  let sessionsDetected = false;
+  let archivedSessionsDetected = false;
   const historyDays: LocalSessionEstimateDay[] = [];
-
-  if (availableDates.length > 0) {
-    for (const date of [...availableDates].sort().reverse()) {
-      try {
-        const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
-        if (preview.threadsCollected > 0) {
-          historyDays.push({
-            date,
-            threadCount: preview.threadsCollected,
-            estimatedLearningPoints: preview.estimatedLearningPoints,
-            estimatedCards: preview.cardsGenerated
-          });
-          if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
-            break;
-          }
-        }
-      } catch {
-        continue;
-      }
+  const candidateDates = [...new Set([
+    ...listDateDirectories(paths.sessionsRoot),
+    ...listDateDirectories(paths.archivedSessionsRoot)
+  ])].sort().reverse();
+  for (const date of candidateDates) {
+    const files = await discoverSessionFilesByDate(
+      {
+        sessions: paths.sessionsRoot,
+        archived_sessions: paths.archivedSessionsRoot
+      },
+      date
+    );
+    if (files.length === 0) {
+      continue;
     }
-    historyDays.sort((left, right) => right.date.localeCompare(left.date));
+    if (files.some((file) => file.rootKind === "sessions")) {
+      sessionsDetected = true;
+    }
+    if (files.some((file) => file.rootKind === "archived_sessions")) {
+      archivedSessionsDetected = true;
+    }
+    try {
+      const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
+      if (preview.threadsCollected > 0) {
+        historyDays.push({
+          date,
+          threadCount: preview.threadsCollected,
+          estimatedLearningPoints: preview.estimatedLearningPoints,
+          estimatedCards: preview.cardsGenerated
+        });
+        if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
+          break;
+        }
+      }
+    } catch {
+      continue;
+    }
   }
+  historyDays.sort((left, right) => right.date.localeCompare(left.date));
 
-  const selectableDates = new Set(availableDates);
+  const selectableDates = new Set(historyDays.map((day) => day.date));
   const uniqueSelectedDates = [...new Set(selectedDates)].filter((date) => selectableDates.has(date)).sort();
   let preview = null;
   if (uniqueSelectedDates.length > 0) {

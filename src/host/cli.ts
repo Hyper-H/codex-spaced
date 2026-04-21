@@ -588,11 +588,12 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         runtime.close();
         runtime = null;
         keepRuntimeOpen = true;
+        let interactiveDate = date;
 
         const loadInteractiveDashboard = async (selectedDates: string[] = []) => {
-          const dashboardRuntime = createRuntime(paths, env, { baselineDate: date });
+          const dashboardRuntime = createRuntime(paths, env, { baselineDate: interactiveDate });
           try {
-            const dashboard = await dashboardRuntime.app.todayDashboard(date, pipelineOptions.limit);
+            const dashboard = await dashboardRuntime.app.todayDashboard(interactiveDate, pipelineOptions.limit);
             if (shouldRenderLocalSessionOnboarding(paths.useJsonInput, dashboardRuntime.repo)) {
               dashboard.onboarding = await buildLocalSessionOnboardingData(
                 paths,
@@ -611,7 +612,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         const server = await startTodayDashboardServer({
           load: async (selectedDates) => loadInteractiveDashboard(selectedDates),
           startFromNow: async () => {
-            const baselineRuntime = createRuntime(paths, env, { baselineDate: date });
+            interactiveDate = localCalendarDate();
+            const baselineRuntime = createRuntime(paths, env, { baselineDate: interactiveDate });
             try {
               setLocalSessionBaselineToNow(baselineRuntime.repo);
               baselineRuntime.repo.setLocalSessionSetupAcknowledged(true);
@@ -651,6 +653,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           },
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
+            interactiveDate = refreshDate;
             const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
             try {
               const result = await actionRuntime.app.runDaily({
