@@ -3,6 +3,7 @@ import { copyFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  DailySummary,
   LocalSessionBaseline,
   LocalSessionEstimateDay,
   LocalSessionOnboardingData,
@@ -26,6 +27,16 @@ class NullWriter implements ArtifactWriter {
 }
 
 export const DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS = 30;
+type PreviewLocalSessionDayResult = {
+  threadsCollected: number;
+  extractionsGenerated: number;
+  cardsGenerated: number;
+  summary: DailySummary | null;
+  ankiSync: { status: string; items: Array<{ cardId: string; noteId: string | null; cardIds: string[] }> } | null;
+  partialRefresh: boolean;
+  remainingThreadCount: number;
+  estimatedLearningPoints: number;
+};
 
 async function clonePreviewDatabase(sourceDbPath: string, targetDbPath: string): Promise<void> {
   if (!existsSync(sourceDbPath)) {
@@ -129,13 +140,14 @@ export async function previewLocalSessionDates(
         ...(typeof limit === "number" ? { limit } : {})
       });
       const touchedCards = runtime.repo.listCardsTouchedOnDate(date);
+      const estimatedLearningPoints = runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0);
       for (const card of touchedCards) {
         uniqueCardIds.add(card.cardId);
       }
       days.push({
         date,
         threadCount: preview.threadsCollected,
-        estimatedLearningPoints: preview.extractionsGenerated,
+        estimatedLearningPoints,
         estimatedCards: touchedCards.length
       });
     }
@@ -160,7 +172,7 @@ export async function previewLocalSessionDay(
   paths: RuntimePaths,
   date: string,
   options: { allowHistory?: boolean; force?: boolean; limit?: number } = {}
-) {
+): Promise<PreviewLocalSessionDayResult> {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-day-preview-"));
   const dbPath = join(workspace, "preview.db");
   await clonePreviewDatabase(paths.dbPath, dbPath);
@@ -174,13 +186,17 @@ export async function previewLocalSessionDay(
   });
 
   try {
-    return await runtime.app.runDaily({
+    const result = await runtime.app.runDaily({
       date,
       dryRun: false,
       force: options.force === true,
       debug: false,
       ...(typeof options.limit === "number" ? { limit: options.limit } : {})
     });
+    return {
+      ...result,
+      estimatedLearningPoints: runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0)
+    };
   } finally {
     runtime.close();
     await rm(workspace, { recursive: true, force: true });
@@ -265,7 +281,7 @@ export async function buildLocalSessionOnboardingData(
   historyWindowDays = Number.POSITIVE_INFINITY,
   selectedDates: string[] = []
 ): Promise<LocalSessionOnboardingData> {
-  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, Number.POSITIVE_INFINITY);
+  const { dates: availableDates, sessionsDetected, archivedSessionsDetected } = await listImportableDates(paths, historyWindowDays);
   const historyDays: LocalSessionEstimateDay[] = [];
 
   if (availableDates.length > 0) {
@@ -276,7 +292,7 @@ export async function buildLocalSessionOnboardingData(
           historyDays.push({
             date,
             threadCount: preview.threadsCollected,
-            estimatedLearningPoints: preview.extractionsGenerated,
+            estimatedLearningPoints: preview.estimatedLearningPoints,
             estimatedCards: preview.cardsGenerated
           });
           if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
