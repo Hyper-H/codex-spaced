@@ -239,7 +239,7 @@ async function listImportableDates(paths: RuntimePaths, maxDays = Number.POSITIV
   const candidateDates = [...new Set([
     ...listDateDirectories(paths.sessionsRoot),
     ...listDateDirectories(paths.archivedSessionsRoot)
-  ])].sort().reverse().slice(0, Number.isFinite(maxDays) ? maxDays : undefined);
+  ])].sort().reverse();
   const acceptedDates: string[] = [];
   let sessionsDetected = false;
   let archivedSessionsDetected = false;

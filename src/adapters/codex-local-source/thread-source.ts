@@ -112,7 +112,9 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
 
   async collectByDate(date: string, limit?: number): Promise<Thread[]> {
     const records = await this.collectRecordsByDate(date, limit);
-    return records.map((record) => record.thread);
+    return records
+      .map((record) => record.thread)
+      .filter((thread) => thread.source !== "codex-local-session-placeholder");
   }
 
   async collectRecordsByDate(date: string, limit?: number): Promise<LocalSessionThreadRecord[]> {
