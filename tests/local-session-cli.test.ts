@@ -572,6 +572,38 @@ test("dashboard onboarding omits days that only have unstable local sessions", a
   }
 });
 
+test("import local marks unstable unseen sessions as a partial refresh", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-unseen-partial-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+    await writeFile(
+      join(dirPath, "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl"),
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "unstable unseen session" } })
+      ].join(""),
+      "utf8"
+    );
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.partial_refresh, true);
+    assert.equal(result.remaining_thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today keeps onboarding available after a partial local import", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-partial-import-"));
   const sessionsRoot = join(workspace, "sessions");

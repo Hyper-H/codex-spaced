@@ -97,15 +97,13 @@ export async function collectThreads(
   const unchangedRecords = allRecords
     ? allRecords.filter((record) => !candidateThreadRefs.has(record.thread))
     : [];
-  const deferredThreadIds = typeof options.limit === "number"
-    ? [...new Set([
-        ...candidateThreads.slice(options.limit).map((thread) => thread.threadId),
-        ...placeholderThreadIds
-      ])]
-    : [];
-  const remainingThreadCount = typeof options.limit === "number"
-    ? deferredThreadIds.length
-    : 0;
+  const deferredThreadIds = [...new Set([
+    ...(typeof options.limit === "number"
+      ? candidateThreads.slice(options.limit).map((thread) => thread.threadId)
+      : []),
+    ...placeholderThreadIds
+  ])];
+  const remainingThreadCount = deferredThreadIds.length;
 
   if (!options.dryRun) {
     repo.invalidateThreads(deferredThreadIds);

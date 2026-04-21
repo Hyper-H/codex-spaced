@@ -173,20 +173,18 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         ?? knownStatesBySessionId?.get(this.deriveThreadIdFromPath(file.sessionPath));
       const cachedThread = knownState ? cachedThreadsById?.get(knownState.threadId) : null;
       if (!stable) {
-        if (!knownState || !cachedThread) {
-          continue;
-        }
-        if (!this.shouldIncludeThread(cachedThread)) {
+        const deferredThread = cachedThread ?? this.deferredPlaceholderThread(file, knownState, cachedThread);
+        if (!this.shouldIncludeThread(deferredThread)) {
           continue;
         }
         records.push({
-          thread: cachedThread,
-          sessionId: knownState.sessionId,
-          rootKind: knownState.rootKind,
-          sessionPath: knownState.sessionPath,
-          fileSize: knownState.fileSize,
-          fileMtimeMs: knownState.fileMtimeMs,
-          contentHash: knownState.contentHash
+          thread: deferredThread,
+          sessionId: knownState?.sessionId ?? deferredThread.threadId,
+          rootKind: knownState?.rootKind ?? file.rootKind,
+          sessionPath: knownState?.sessionPath ?? file.sessionPath,
+          fileSize: knownState?.fileSize ?? file.stats.size,
+          fileMtimeMs: knownState?.fileMtimeMs ?? file.stats.mtimeMs,
+          contentHash: knownState?.contentHash ?? ""
         } satisfies LocalSessionThreadRecord);
         continue;
       }
