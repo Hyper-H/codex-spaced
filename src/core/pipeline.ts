@@ -103,10 +103,11 @@ export async function collectThreads(
       : []),
     ...placeholderThreadIds
   ])];
+  const invalidatedDeferredThreadIds = deferredThreadIds.filter((threadId) => !placeholderThreadIds.has(threadId));
   const remainingThreadCount = deferredThreadIds.length;
 
   if (!options.dryRun) {
-    repo.invalidateThreads(deferredThreadIds);
+    repo.invalidateThreads(invalidatedDeferredThreadIds);
     repo.upsertThreads(threads);
     const localSessionRecords = [
       ...unchangedRecords,

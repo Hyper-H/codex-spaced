@@ -60,11 +60,11 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     cachedThread?: Thread | null
   ): Thread {
     const threadId = knownState?.threadId ?? this.deriveThreadIdFromPath(file.sessionPath);
-    const cutoffCreatedAt = this.options.baseline?.cutoffCreatedAt;
-    const placeholderCreatedAt =
-      cutoffCreatedAt && localCalendarDate(new Date(cutoffCreatedAt)) === file.date
-        ? cutoffCreatedAt
-        : `${file.date}T00:00:00.000Z`;
+    const filename = file.sessionPath.replaceAll("\\", "/").split("/").pop() ?? "";
+    const timestampMatch = filename.match(/^rollout-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-/);
+    const placeholderCreatedAt = timestampMatch
+      ? `${timestampMatch[1]}T${timestampMatch[2]}:${timestampMatch[3]}:${timestampMatch[4]}.000Z`
+      : `${file.date}T00:00:00.000Z`;
     return {
       threadId,
       title: cachedThread?.title ?? threadId,

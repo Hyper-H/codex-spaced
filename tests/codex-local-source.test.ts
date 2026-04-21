@@ -458,6 +458,40 @@ test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff
   }
 });
 
+test("LocalSessionThreadSource excludes unstable same-day files that predate the cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-unstable-precutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+    await mkdir(dirPath, { recursive: true });
+    await writeFile(
+      join(dirPath, "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl"),
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "old unstable same-day session" } })
+      ].join(""),
+      "utf8"
+    );
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      baseline: {
+        mode: "start_from_now",
+        effectiveFrom: date,
+        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
+        setAt: "2026-04-08T12:00:00.000Z"
+      }
+    });
+    const records = await source.collectRecordsByDate(date);
+
+    assert.equal(records.length, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource does not spend the parse budget on filtered same-day sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-budget-filtered-"));
   const sessionsRoot = join(workspace, "sessions");

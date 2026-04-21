@@ -629,6 +629,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               ...(dates[0] ? { baselineDate: dates[0] } : {})
             });
             try {
+              let hasPartialRefresh = false;
               for (const selectedDate of dates) {
                 const result = await actionRuntime.app.runDaily({
                   date: selectedDate,
@@ -636,11 +637,14 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                   force: false,
                   debug: false
                 });
+                hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
                 if (result.ankiSync) {
                   assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
                 }
               }
-              updateHistoryImportBaselineForDates(actionRuntime.repo, dates);
+              if (!hasPartialRefresh) {
+                updateHistoryImportBaselineForDates(actionRuntime.repo, dates);
+              }
             } finally {
               actionRuntime.close();
             }
