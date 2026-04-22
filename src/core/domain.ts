@@ -165,6 +165,9 @@ export interface LocalSessionOnboardingData {
     totalEstimatedCards: number;
   } | null;
   startFromNowDate: string;
+  historyImportCommand: string;
+  refreshTodayCommand: string;
+  dashboardServeCommand: string;
 }
 
 export function normalizeDate(value: string): string {

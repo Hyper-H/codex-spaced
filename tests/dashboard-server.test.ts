@@ -40,7 +40,10 @@ function buildDashboard(selectedDates: string[] = []): TodayDashboardData {
             totalEstimatedCards: 1
           }
         : null,
-      startFromNowDate: "2026-04-09"
+      startFromNowDate: "2026-04-09",
+      historyImportCommand: "npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run",
+      refreshTodayCommand: "npm run cli -- refresh today",
+      dashboardServeCommand: "npm run cli -- dashboard today --date 2026-04-09 --serve"
     },
     generatedAt: "2026-04-09T00:00:00.000Z"
   };

@@ -342,6 +342,39 @@ test("dashboard today renders onboarding when local-session baseline is not init
   }
 });
 
+test("dashboard snapshot onboarding commands preserve custom paths", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-custom-paths-"));
+  const sessionsRoot = join(workspace, "custom", "sessions");
+  const archivedRoot = join(workspace, "custom", "archived_sessions");
+  const dbPath = join(workspace, "custom", "db.sqlite");
+  const outputDir = join(workspace, "custom-out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "custom path snapshot" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { snapshot_path: string };
+
+    const html = await readFile(result.snapshot_path, "utf8");
+    assert.match(html, /--db/);
+    assert.match(html, /--sessions-root/);
+    assert.match(html, /--archived-sessions-root/);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today keeps onboarding visible when only a baseline exists", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-baseline-only-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -987,6 +1020,66 @@ test("refresh today initializes the first local-session cutoff on migrated datab
     } finally {
       reopenedDb.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today force-refresh prefers the local copy when legacy and local rows share a thread id", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-dedupe-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-09";
+  const threadId = "019cecd5-ae16-7113-98d3-add9f999dedupe";
+
+  try {
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        repo.upsertThreads([{
+          threadId,
+          title: "Legacy migrated copy",
+          createdAt: `${date}T08:00:00.000Z`,
+          date,
+          source: "codex-export",
+          messages: [{ role: "user", content: "legacy migrated copy" }]
+        }]);
+      } finally {
+        db.close();
+      }
+
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T09-00-00-${threadId}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: threadId } }),
+          line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "local session should win" } })
+        ].join("")
+      );
+
+      const result = await executeCli(
+        ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number; extractions_generated: number };
+
+      assert.equal(result.threads_collected, 1);
+      assert.equal(result.extractions_generated, 1);
+
+      const reopenedDb = openDatabase(dbPath);
+      try {
+        const reopenedRepo = new SqliteRepository(reopenedDb);
+        const threads = reopenedRepo.listThreadsByDate(date);
+        assert.equal(threads.length, 1);
+        assert.equal(threads[0]?.threadId, threadId);
+        assert.equal(threads[0]?.source, "codex-local-session");
+      } finally {
+        reopenedDb.close();
+      }
+    });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

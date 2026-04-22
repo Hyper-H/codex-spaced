@@ -154,9 +154,9 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
                </form>
              </div>`
            : `<div class="toolbar">
-                <code>npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run</code>
-                <code>npm run cli -- refresh today</code>
-                <code>npm run cli -- dashboard today --date ${escapeHtml(onboarding.startFromNowDate)} --serve</code>
+                <code>${escapeHtml(onboarding.historyImportCommand)}</code>
+                <code>${escapeHtml(onboarding.refreshTodayCommand)}</code>
+                <code>${escapeHtml(onboarding.dashboardServeCommand)}</code>
               </div>`}
       </section>
       <section class="panel">

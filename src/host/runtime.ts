@@ -72,6 +72,25 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.hasNonLocalThreads()
   ) {
     let shouldPersistBaseline = false;
+    const dedupeMergedThreads = (threads: Array<{ thread: import("../core/domain.js").Thread }>) => {
+      const ordered: Array<{ thread: import("../core/domain.js").Thread }> = [];
+      const indexByThreadId = new Map<string, number>();
+      for (const entry of threads) {
+        const existingIndex = indexByThreadId.get(entry.thread.threadId);
+        if (existingIndex === undefined) {
+          indexByThreadId.set(entry.thread.threadId, ordered.length);
+          ordered.push(entry);
+          continue;
+        }
+        const current = ordered[existingIndex]!;
+        const preferred =
+          current.thread.source === "codex-local-session" ? current
+            : entry.thread.source === "codex-local-session" ? entry
+              : current.thread.createdAt <= entry.thread.createdAt ? current : entry;
+        ordered[existingIndex] = preferred;
+      }
+      return ordered;
+    };
     const buildLegacyRecords = (date: string) =>
       repo.listThreadsByDate(date)
         .filter((thread) => thread.source !== "codex-local-session")
@@ -90,14 +109,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
           const legacyRecords = buildLegacyRecords(date);
           const localRecords = await localSource.collectRecordsByDate(date, limit);
           shouldPersistBaseline = localRecords.length > 0 || legacyRecords.length > 0;
-          return [...legacyRecords, ...localRecords]
+          return dedupeMergedThreads([...legacyRecords, ...localRecords])
             .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
         },
         collectByDate: async (date: string, limit?: number) => {
           const legacyThreads = buildLegacyRecords(date).map((record) => record.thread);
           const localThreads = await localSource.collectByDate(date, limit);
           shouldPersistBaseline = localThreads.length > 0 || legacyThreads.length > 0;
-          const merged = [...legacyThreads, ...localThreads];
+          const merged = dedupeMergedThreads([...legacyThreads.map((thread) => ({ thread })), ...localThreads.map((thread) => ({ thread }))]).map((entry) => entry.thread);
           const seen = new Set<string>();
           return merged
             .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.threadId.localeCompare(right.threadId))

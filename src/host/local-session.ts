@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { copyFile, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
 import {
   DailySummary,
   LocalSessionBaseline,
@@ -91,6 +91,30 @@ function createLocalSessionSource(
         }
       : {})
   });
+}
+
+function quoteArg(value: string): string {
+  return JSON.stringify(value);
+}
+
+function buildStaticCliSuffix(paths: RuntimePaths): string {
+  const parts: string[] = [];
+  const defaultDbPath = resolve("data", "cache", "codex-recall.db");
+  const defaultOutputDir = resolve("data");
+  const defaultCodexRoot = join(homedir(), ".codex");
+  if (paths.dbPath !== defaultDbPath) {
+    parts.push(`--db ${quoteArg(paths.dbPath)}`);
+  }
+  if (paths.outputDir !== defaultOutputDir) {
+    parts.push(`--output-dir ${quoteArg(paths.outputDir)}`);
+  }
+  if (paths.sessionsRoot !== join(defaultCodexRoot, "sessions")) {
+    parts.push(`--sessions-root ${quoteArg(paths.sessionsRoot)}`);
+  }
+  if (paths.archivedSessionsRoot !== join(defaultCodexRoot, "archived_sessions")) {
+    parts.push(`--archived-sessions-root ${quoteArg(paths.archivedSessionsRoot)}`);
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
 
 function toEstimateDay(date: string, preview: Awaited<ReturnType<typeof previewDailyPipeline>>): LocalSessionEstimateDay {
@@ -353,7 +377,10 @@ export async function buildLocalSessionOnboardingData(
           totalEstimatedCards: preview.totalEstimatedCards
         }
       : null,
-    startFromNowDate: localCalendarDate()
+    startFromNowDate: localCalendarDate(),
+    historyImportCommand: `npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run${buildStaticCliSuffix(paths)}`,
+    refreshTodayCommand: `npm run cli -- refresh today${buildStaticCliSuffix(paths)}`,
+    dashboardServeCommand: `npm run cli -- dashboard today --date ${localCalendarDate()} --serve${buildStaticCliSuffix(paths)}`
   };
 }
 
