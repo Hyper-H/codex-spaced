@@ -1190,3 +1190,49 @@ test("previewDailyPipeline marks partial refreshes for limited dry-runs", async 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("previewDailyPipeline ignores cached unchanged local-session records", async () => {
+  const source = {
+    async collectByDate() {
+      return [];
+    },
+    async collectRecordsByDate(): Promise<LocalSessionThreadRecord[]> {
+      return [
+        {
+          thread: {
+            threadId: "cached-local-thread",
+            title: "Cached local thread",
+            createdAt: "2026-04-03T10:00:00.000Z",
+            date: "2026-04-03",
+            source: "codex-local-session",
+            messages: [
+              { role: "user", content: "already imported" },
+              {
+                role: "assistant",
+                content: "Resolution: Already imported.\nLearned:\n- Cached work should stay a no-op.\nReview:\nQ: What should cached unchanged work do in dry-run?\nA: It should stay a no-op."
+              }
+            ]
+          },
+          sessionId: "cached-local-thread",
+          rootKind: "sessions",
+          sessionPath: "C:\\temp\\cached-local-thread.jsonl",
+          fileSize: 123,
+          fileMtimeMs: 456,
+          contentHash: "cached-local-thread",
+          isCachedReuse: true
+        }
+      ];
+    }
+  };
+
+  const result = await previewDailyPipeline(source, {
+    date: "2026-04-03"
+  });
+
+  assert.equal(result.threads.length, 0);
+  assert.equal(result.extractions.length, 0);
+  assert.equal(result.cards.length, 0);
+  assert.equal(result.summary, null);
+  assert.equal(result.partialRefresh, false);
+  assert.equal(result.remainingThreadCount, 0);
+});

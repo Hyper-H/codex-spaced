@@ -307,15 +307,15 @@ export async function buildLocalSessionOnboardingData(
     if (files.some((file) => file.rootKind === "archived_sessions")) {
       archivedSessionsDetected = true;
     }
-      try {
-        const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
-        if (preview.threadsCollected > 0) {
-          historyDays.push({
-            date,
-            threadCount: preview.threadsCollected,
-            estimatedLearningPoints: preview.estimatedLearningPoints,
-            estimatedCards: preview.estimatedCards
-          });
+    try {
+      const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
+      if (preview.threadsCollected > 0) {
+        historyDays.push({
+          date,
+          threadCount: preview.threadsCollected,
+          estimatedLearningPoints: preview.estimatedLearningPoints,
+          estimatedCards: preview.estimatedCards
+        });
         if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
           break;
         }

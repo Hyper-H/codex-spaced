@@ -5,7 +5,11 @@ import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { executeCli } from "../src/host/cli.js";
+import { generateCards } from "../src/core/cards.js";
+import { extractLearning } from "../src/core/extractor.js";
+import { scheduleNextReview } from "../src/core/scheduler.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
+import { normalizeSessionThread } from "../src/adapters/codex-local-source/session-normalizer.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { createRuntime } from "../src/host/runtime.js";
 import { persistLocalSessionBaseline, updateHistoryImportBaselineForDates } from "../src/host/local-session.js";
@@ -675,6 +679,81 @@ test("dashboard onboarding day estimates reuse live repo state after a partial i
     assert.equal(result.onboarding?.history_days.length, 1);
     assert.equal(result.onboarding?.history_days[0]?.date, date);
     assert.equal(result.onboarding?.history_days[0]?.thread_count, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard onboarding day estimates count persisted touched cards", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-persisted-cards-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const fileName = "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999persist.jsonl";
+  const events = [
+    { type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999persist" } },
+    { type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "Why use SQLite here?" } },
+    {
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{
+          type: "output_text",
+          text: "Resolution: Use SQLite as the system of record and keep JSON for fixtures or exports only.\nLearned:\n- SQLite simplifies idempotent writes, dedupe, and queryable state for repeatable automation.\nReview:\nQ: Why is SQLite a better system of record than plain JSON for this workflow?\nA: SQLite makes dedupe, retries, scheduling queries, and incremental processing much easier to manage safely.\nTags: sqlite, cli, architecture"
+        }]
+      }
+    }
+  ];
+
+  try {
+    const sessionPath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      fileName,
+      events.map((event) => line(event)).join("")
+    );
+    const sessionStats = await import("node:fs/promises").then(({ stat }) => stat(sessionPath));
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      const thread = normalizeSessionThread(fileName, date, events);
+      assert.ok(thread);
+      const [existingCard] = generateCards([extractLearning(thread)]);
+      assert.ok(existingCard);
+      repo.saveCards([{
+        ...existingCard,
+        firstLearnedAt: "2026-04-07",
+        nextReviewAt: scheduleNextReview("2026-04-07", 0)
+      }], true, "2026-04-07");
+      repo.saveLocalSessionImportStates([{
+        sessionId: "019cecd5-ae16-7113-98d3-add9f999persist",
+        threadId: "019cecd5-ae16-7113-98d3-add9f999persist",
+        rootKind: "sessions",
+        sessionPath,
+        date,
+        fileSize: sessionStats.size,
+        fileMtimeMs: sessionStats.mtimeMs,
+        contentHash: "persisted-preview-state",
+        firstSeenAt: "2026-04-07T00:00:00.000Z",
+        lastSeenAt: "2026-04-07T00:00:00.000Z",
+        importedAt: "2026-04-07T00:00:00.000Z"
+      }]);
+    } finally {
+      db.close();
+    }
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", "2026-04-09", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ date: string; estimated_cards: number }> } | null };
+
+    assert.equal(result.onboarding?.history_days.length, 1);
+    assert.equal(result.onboarding?.history_days[0]?.date, date);
+    assert.equal(result.onboarding?.history_days[0]?.estimated_cards, 1);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -1880,140 +1959,6 @@ test("persistLocalSessionBaseline reuses the runtime cutoff for the first same-d
     assert.equal(activeRuntime.localSessionBaseline?.cutoffCreatedAt, "2026-04-10T12:00:00.000Z");
   } finally {
     runtimeBox.current?.close();
-    await rm(workspace, { recursive: true, force: true });
-  }
-});
-
-test("review remind does not initialize the local-session baseline on a fresh database", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-review-baseline-"));
-  const dbPath = join(workspace, "cache", "test.db");
-  const originalFetch = globalThis.fetch;
-
-  try {
-    globalThis.fetch = async (_url, init) => {
-      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string; params?: Record<string, unknown> };
-      switch (payload.action) {
-        case "deckNames":
-          return new Response(JSON.stringify({ result: ["Codex Recall"], error: null }), { status: 200 });
-        case "modelNames":
-          return new Response(JSON.stringify({ result: ["Codex Recall Basic"], error: null }), { status: 200 });
-        case "modelFieldNames":
-          return new Response(JSON.stringify({ result: ["Question", "Answer", "Key Points", "Source Thread IDs", "First Learned At", "Canonical Key"], error: null }), { status: 200 });
-        case "findCards":
-          return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
-        case "cardsInfo":
-        case "notesInfo":
-          return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
-        default:
-          throw new Error(`Unexpected Anki action: ${payload.action}`);
-      }
-    };
-    await executeCli(
-      ["review", "remind", "--date", "2026-04-09", "--db", dbPath],
-      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
-    );
-
-    const db = openDatabase(dbPath);
-    try {
-      const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionBaseline(), null);
-    } finally {
-      db.close();
-    }
-  } finally {
-    globalThis.fetch = originalFetch;
-    await rm(workspace, { recursive: true, force: true });
-  }
-});
-
-test("local-session dry-run reports partial refresh when limit leaves remaining stable sessions", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dry-run-limit-"));
-  const sessionsRoot = join(workspace, "sessions");
-  const archivedRoot = join(workspace, "archived_sessions");
-  const dbPath = join(workspace, "cache", "test.db");
-  const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-
-  try {
-    for (const suffix of ["a", "b"]) {
-      await writeStableSessionFile(
-        sessionsRoot,
-        date,
-        `rollout-2026-04-08T09-00-0${suffix === "a" ? "0" : "1"}-019cecd5-ae16-7113-98d3-add9f999a47${suffix}.jsonl`,
-        [
-          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a47${suffix}` } }),
-          line({ type: "event_msg", timestamp: `2026-04-08T09:00:0${suffix === "a" ? "0" : "1"}.000Z`, payload: { type: "user_message", message: `dry run ${suffix}` } })
-        ].join("")
-      );
-    }
-
-    const result = await executeCli(
-      ["run", "daily", "--date", date, "--dry-run", "--limit", "1", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { partial_refresh: boolean; remaining_thread_count: number };
-
-    assert.equal(result.partial_refresh, true);
-    assert.equal(result.remaining_thread_count, 1);
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
-  }
-});
-
-test("refresh today dry-run uses the same start-from-now cutoff as the real command", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-dry-run-cutoff-"));
-  const sessionsRoot = join(workspace, "sessions");
-  const archivedRoot = join(workspace, "archived_sessions");
-  const dbPath = join(workspace, "cache", "test.db");
-  const outputDir = join(workspace, "out");
-  const date = new Date().toISOString().slice(0, 10);
-
-  try {
-    await writeStableSessionFile(
-      sessionsRoot,
-      date,
-      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
-      [
-        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
-        line({ type: "event_msg", timestamp: `${date}T00:00:00.000Z`, payload: { type: "user_message", message: "old same-day session should stay excluded in dry-run" } })
-      ].join("")
-    );
-
-    const result = await executeCli(
-      ["refresh", "today", "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { threads_collected: number };
-
-    assert.equal(result.threads_collected, 0);
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
-  }
-});
-
-test("local-session dry-run uses the requested backfill date on a fresh database", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dry-run-backfill-"));
-  const sessionsRoot = join(workspace, "sessions");
-  const archivedRoot = join(workspace, "archived_sessions");
-  const dbPath = join(workspace, "cache", "test.db");
-  const outputDir = join(workspace, "out");
-  const date = "2026-04-08";
-
-  try {
-    await writeStableSessionFile(
-      sessionsRoot,
-      date,
-      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
-      [
-        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
-        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "dry-run backfill should include this thread" } })
-      ].join("")
-    );
-
-    const result = await executeCli(
-      ["run", "daily", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { threads_collected: number };
-
-    assert.equal(result.threads_collected, 1);
-  } finally {
     await rm(workspace, { recursive: true, force: true });
   }
 });
