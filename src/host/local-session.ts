@@ -36,6 +36,7 @@ type PreviewLocalSessionDayResult = {
   partialRefresh: boolean;
   remainingThreadCount: number;
   estimatedLearningPoints: number;
+  estimatedCards: number;
 };
 
 async function clonePreviewDatabase(sourceDbPath: string, targetDbPath: string): Promise<void> {
@@ -195,7 +196,8 @@ export async function previewLocalSessionDay(
     });
     return {
       ...result,
-      estimatedLearningPoints: runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0)
+      estimatedLearningPoints: runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
+      estimatedCards: runtime.repo.listCardsTouchedOnDate(date).length
     };
   } finally {
     runtime.close();
@@ -305,15 +307,15 @@ export async function buildLocalSessionOnboardingData(
     if (files.some((file) => file.rootKind === "archived_sessions")) {
       archivedSessionsDetected = true;
     }
-    try {
-      const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
-      if (preview.threadsCollected > 0) {
-        historyDays.push({
-          date,
-          threadCount: preview.threadsCollected,
-          estimatedLearningPoints: preview.estimatedLearningPoints,
-          estimatedCards: preview.cardsGenerated
-        });
+      try {
+        const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
+        if (preview.threadsCollected > 0) {
+          historyDays.push({
+            date,
+            threadCount: preview.threadsCollected,
+            estimatedLearningPoints: preview.estimatedLearningPoints,
+            estimatedCards: preview.estimatedCards
+          });
         if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
           break;
         }

@@ -23,6 +23,7 @@ export interface LocalSessionThreadRecord {
   fileSize: number;
   fileMtimeMs: number;
   contentHash: string;
+  isCachedReuse?: boolean;
 }
 
 export interface ThreadSourceWithRecords extends ThreadSource {

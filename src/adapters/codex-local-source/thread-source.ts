@@ -191,7 +191,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
           sessionPath: knownState?.sessionPath ?? file.sessionPath,
           fileSize: knownState?.fileSize ?? file.stats.size,
           fileMtimeMs: knownState?.fileMtimeMs ?? file.stats.mtimeMs,
-          contentHash: knownState?.contentHash ?? ""
+          contentHash: knownState?.contentHash ?? "",
+          ...(cachedThread ? { isCachedReuse: true } : {})
         } satisfies LocalSessionThreadRecord);
         continue;
       }
@@ -211,7 +212,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
             sessionPath: file.sessionPath,
             fileSize: file.stats.size,
             fileMtimeMs: file.stats.mtimeMs,
-            contentHash: knownState.contentHash
+            contentHash: knownState.contentHash,
+            isCachedReuse: true
           } satisfies LocalSessionThreadRecord);
           continue;
         }

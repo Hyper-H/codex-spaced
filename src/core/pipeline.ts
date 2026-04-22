@@ -282,8 +282,8 @@ export async function previewDailyPipeline(
     : null;
   const threads = records
     ? records
+      .filter((record) => record.thread.source !== "codex-local-session-placeholder" && record.isCachedReuse !== true)
       .map((record) => record.thread)
-      .filter((thread) => thread.source !== "codex-local-session-placeholder")
     : await source.collectByDate(options.date, options.limit);
   const limitedThreads = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
   const remainingThreadCount = records
