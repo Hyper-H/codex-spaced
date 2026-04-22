@@ -12,7 +12,7 @@ import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { normalizeSessionThread } from "../src/adapters/codex-local-source/session-normalizer.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { createRuntime } from "../src/host/runtime.js";
-import { persistLocalSessionBaseline, updateHistoryImportBaselineForDates } from "../src/host/local-session.js";
+import { persistLocalSessionBaseline, previewLocalSessionDay, updateHistoryImportBaselineForDates } from "../src/host/local-session.js";
 
 type RuntimeHandle = ReturnType<typeof createRuntime>;
 
@@ -226,7 +226,8 @@ test("import history dry-run reuses the live repository state", async () => {
       "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
       [
         line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
-        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "already imported history session" } })
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "already imported history session" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Keep dry-run history previews incremental.\nLearned:\n- Previously imported days should not report duplicate work.\nReview:\nQ: What should a history dry-run report for an unchanged imported day?\nA: Zero incremental work.\nTags: preview, local-session" }] } })
       ].join("")
     );
 
@@ -238,9 +239,10 @@ test("import history dry-run reuses the live repository state", async () => {
     const result = await executeCli(
       ["import", "history", "--from", date, "--to", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { total_threads: number; total_estimated_cards: number };
+    ) as { total_threads: number; total_estimated_learning_points: number; total_estimated_cards: number };
 
     assert.equal(result.total_threads, 0);
+    assert.equal(result.total_estimated_learning_points, 0);
     assert.equal(result.total_estimated_cards, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -1085,6 +1087,58 @@ test("refresh today force-refresh prefers the local copy when legacy and local r
   }
 });
 
+test("refresh today with limit preserves a deferred local placeholder over a legacy duplicate", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-placeholder-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-09";
+  const threadId = "019cecd5-ae16-7113-98d3-add9f999placeholder";
+
+  try {
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        repo.upsertThreads([{
+          threadId,
+          title: "Legacy migrated copy",
+          createdAt: `${date}T08:00:00.000Z`,
+          date,
+          source: "codex-export",
+          messages: [{ role: "user", content: "legacy migrated copy" }]
+        }]);
+      } finally {
+        db.close();
+      }
+
+      const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+      await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+      await writeFile(
+        join(dirPath, `rollout-${date}T13-00-00-${threadId}.jsonl`),
+        [
+          line({ type: "session_meta", payload: { id: threadId } }),
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "placeholder should win" } })
+        ].join(""),
+        "utf8"
+      );
+
+      const result = await executeCli(
+        ["refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number; summary: unknown };
+
+      assert.equal(result.threads_collected, 0);
+      assert.equal(result.partial_refresh, true);
+      assert.equal(result.remaining_thread_count, 1);
+      assert.equal(result.summary, null);
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("importing local history for today clears the same-day cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-today-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1423,6 +1477,50 @@ test("import local dry-run reuses the live repository state", async () => {
 
     assert.equal(result.threads_collected, 0);
     assert.equal(result.cards_generated, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("previewLocalSessionDay reports zero incremental estimates for previously imported card-producing days", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-preview-incremental-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "already imported card-producing session" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Capture the imported work only once.\nLearned:\n- Previews should report incremental work.\nReview:\nQ: What should dry-run previews report?\nA: Only incremental work.\nTags: preview, local-session" }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const preview = await previewLocalSessionDay({
+      inputPath: sessionsRoot,
+      sessionsRoot,
+      archivedSessionsRoot: archivedRoot,
+      dbPath,
+      outputDir,
+      useJsonInput: false
+    }, date, { allowHistory: true });
+
+    assert.equal(preview.threadsCollected, 0);
+    assert.equal(preview.extractionsGenerated, 0);
+    assert.equal(preview.cardsGenerated, 0);
+    assert.equal(preview.estimatedLearningPoints, 0);
+    assert.equal(preview.estimatedCards, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

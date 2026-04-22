@@ -83,10 +83,14 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
           continue;
         }
         const current = ordered[existingIndex]!;
+        const currentIsPlaceholder = current.thread.source === "codex-local-session-placeholder";
+        const entryIsPlaceholder = entry.thread.source === "codex-local-session-placeholder";
         const preferred =
-          current.thread.source === "codex-local-session" ? current
-            : entry.thread.source === "codex-local-session" ? entry
-              : current.thread.createdAt <= entry.thread.createdAt ? current : entry;
+          currentIsPlaceholder ? current
+            : entryIsPlaceholder ? entry
+              : current.thread.source === "codex-local-session" ? current
+                : entry.thread.source === "codex-local-session" ? entry
+                  : current.thread.createdAt <= entry.thread.createdAt ? current : entry;
         ordered[existingIndex] = preferred;
       }
       return ordered;

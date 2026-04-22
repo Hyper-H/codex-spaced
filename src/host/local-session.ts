@@ -117,6 +117,14 @@ function buildStaticCliSuffix(paths: RuntimePaths): string {
   return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
 
+function snapshotEntitiesById<T>(items: T[], selectId: (item: T) => string): Map<string, string> {
+  return new Map(items.map((item) => [selectId(item), JSON.stringify(item)]));
+}
+
+function changedEntities<T>(before: Map<string, string>, after: T[], selectId: (item: T) => string): T[] {
+  return after.filter((item) => before.get(selectId(item)) !== JSON.stringify(item));
+}
+
 function toEstimateDay(date: string, preview: Awaited<ReturnType<typeof previewDailyPipeline>>): LocalSessionEstimateDay {
   return {
     date,
@@ -157,6 +165,8 @@ export async function previewLocalSessionDates(
 
   try {
     for (const date of normalizedDates) {
+      const currentExtractions = snapshotEntitiesById(runtime.repo.listExtractionsByDate(date), (extraction) => extraction.threadId);
+      const currentTouchedCards = snapshotEntitiesById(runtime.repo.listCardsTouchedOnDate(date), (card) => card.cardId);
       const preview = await runtime.app.runDaily({
         date,
         dryRun: false,
@@ -164,8 +174,9 @@ export async function previewLocalSessionDates(
         debug: false,
         ...(typeof limit === "number" ? { limit } : {})
       });
-      const touchedCards = runtime.repo.listCardsTouchedOnDate(date);
-      const estimatedLearningPoints = runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0);
+      const incrementalExtractions = changedEntities(currentExtractions, runtime.repo.listExtractionsByDate(date), (extraction) => extraction.threadId);
+      const touchedCards = changedEntities(currentTouchedCards, runtime.repo.listCardsTouchedOnDate(date), (card) => card.cardId);
+      const estimatedLearningPoints = incrementalExtractions.reduce((total, extraction) => total + extraction.learnedPoints.length, 0);
       for (const card of touchedCards) {
         uniqueCardIds.add(card.cardId);
       }
@@ -211,6 +222,8 @@ export async function previewLocalSessionDay(
   });
 
   try {
+    const beforeExtractions = snapshotEntitiesById(runtime.repo.listExtractionsByDate(date), (extraction) => extraction.threadId);
+    const beforeTouchedCards = snapshotEntitiesById(runtime.repo.listCardsTouchedOnDate(date), (card) => card.cardId);
     const result = await runtime.app.runDaily({
       date,
       dryRun: false,
@@ -218,10 +231,15 @@ export async function previewLocalSessionDay(
       debug: false,
       ...(typeof options.limit === "number" ? { limit: options.limit } : {})
     });
+    const incrementalExtractions = changedEntities(beforeExtractions, runtime.repo.listExtractionsByDate(date), (extraction) => extraction.threadId);
+    const incrementalTouchedCards = changedEntities(beforeTouchedCards, runtime.repo.listCardsTouchedOnDate(date), (card) => card.cardId);
     return {
       ...result,
-      estimatedLearningPoints: runtime.repo.listExtractionsByDate(date).reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
-      estimatedCards: runtime.repo.listCardsTouchedOnDate(date).length
+      extractionsGenerated: incrementalExtractions.length,
+      cardsGenerated: incrementalTouchedCards.length,
+      summary: incrementalExtractions.length > 0 ? result.summary : null,
+      estimatedLearningPoints: incrementalExtractions.reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
+      estimatedCards: incrementalTouchedCards.length
     };
   } finally {
     runtime.close();
