@@ -1054,10 +1054,10 @@ test("refresh today force-refresh prefers the local copy when legacy and local r
       await writeStableSessionFile(
         sessionsRoot,
         date,
-        `rollout-${date}T09-00-00-${threadId}.jsonl`,
+        `rollout-${date}T13-00-00-${threadId}.jsonl`,
         [
           line({ type: "session_meta", payload: { id: threadId } }),
-          line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "local session should win" } })
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "local session should win" } })
         ].join("")
       );
 
