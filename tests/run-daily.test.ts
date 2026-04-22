@@ -1236,3 +1236,58 @@ test("previewDailyPipeline ignores cached unchanged local-session records", asyn
   assert.equal(result.partialRefresh, false);
   assert.equal(result.remainingThreadCount, 0);
 });
+
+test("previewDailyPipeline marks record-based limits as partial refreshes", async () => {
+  const source = {
+    async collectByDate() {
+      return [];
+    },
+    async collectRecordsByDate(): Promise<LocalSessionThreadRecord[]> {
+      return [
+        {
+          thread: {
+            threadId: "legacy-thread",
+            title: "Legacy thread",
+            createdAt: "2026-04-03T09:00:00.000Z",
+            date: "2026-04-03",
+            source: "codex-export",
+            messages: [{ role: "user", content: "legacy" }]
+          },
+          sessionId: "legacy:legacy-thread",
+          rootKind: "sessions",
+          sessionPath: "legacy:legacy-thread",
+          fileSize: 0,
+          fileMtimeMs: 0,
+          contentHash: ""
+        },
+        {
+          thread: {
+            threadId: "local-thread",
+            title: "Local thread",
+            createdAt: "2026-04-03T10:00:00.000Z",
+            date: "2026-04-03",
+            source: "codex-local-session",
+            messages: [{ role: "user", content: "local" }]
+          },
+          sessionId: "local-thread",
+          rootKind: "sessions",
+          sessionPath: "C:\\temp\\local-thread.jsonl",
+          fileSize: 123,
+          fileMtimeMs: 456,
+          contentHash: "local-thread"
+        }
+      ];
+    }
+  };
+
+  const result = await previewDailyPipeline(source, {
+    date: "2026-04-03",
+    limit: 1
+  });
+
+  assert.equal(result.threads.length, 1);
+  assert.equal(result.partialRefresh, true);
+  assert.equal(result.remainingThreadCount, 1);
+  assert.equal(result.summary, null);
+  assert.equal(result.cards.length, 0);
+});

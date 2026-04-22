@@ -288,6 +288,7 @@ export async function previewDailyPipeline(
   const limitedThreads = typeof options.limit === "number" ? threads.slice(0, options.limit) : threads;
   const remainingThreadCount = records
     ? records.filter((record) => record.thread.source === "codex-local-session-placeholder").length
+      + (typeof options.limit === "number" ? Math.max(0, threads.length - limitedThreads.length) : 0)
     : typeof options.limit === "number"
       ? Math.max(0, threads.length - limitedThreads.length)
       : 0;

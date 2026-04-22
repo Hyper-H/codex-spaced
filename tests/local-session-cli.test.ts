@@ -509,20 +509,22 @@ test("run daily preserves legacy imported threads while initializing the first l
     }]);
     db.close();
 
-    const result = await executeCli(
-      ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { threads_collected: number };
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const result = await executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number };
 
-    const reopenedDb = openDatabase(dbPath);
-    try {
-      const reopenedRepo = new SqliteRepository(reopenedDb);
-      assert.equal(result.threads_collected, 0);
-      assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
-    } finally {
-      reopenedDb.close();
-    }
+      const reopenedDb = openDatabase(dbPath);
+      try {
+        const reopenedRepo = new SqliteRepository(reopenedDb);
+        assert.equal(result.threads_collected, 0);
+        assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
+        assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      } finally {
+        reopenedDb.close();
+      }
+    });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -573,6 +575,50 @@ test("run daily still ingests new local sessions on upgraded databases without a
     } finally {
       reopenedDb.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("legacy backfills do not persist the first local-session baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-legacy-backfill-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const backfillDate = "2026-04-08";
+  const enableDate = "2026-04-10";
+
+  try {
+    await withMockedNow(`${enableDate}T12:00:00.000Z`, async () => {
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        repo.upsertThreads([{
+          threadId: "legacy-thread",
+          title: "Legacy imported thread",
+          createdAt: `${backfillDate}T08:00:00.000Z`,
+          date: backfillDate,
+          source: "codex-export",
+          messages: [{ role: "user", content: "legacy JSON import" }]
+        }]);
+      } finally {
+        db.close();
+      }
+
+      await executeCli(
+        ["run", "daily", "--date", backfillDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      );
+
+      const reopenedDb = openDatabase(dbPath);
+      try {
+        const reopenedRepo = new SqliteRepository(reopenedDb);
+        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      } finally {
+        reopenedDb.close();
+      }
+    });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
