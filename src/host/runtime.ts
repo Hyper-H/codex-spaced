@@ -75,6 +75,11 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.hasNonLocalThreads()
   ) {
     let shouldPersistBaseline = false;
+    const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[], date: string) => {
+      const hasRealLocalRecord = records.some((record) => record.thread.source === "codex-local-session");
+      const hasDeferredLocalRecord = records.some((record) => record.thread.source === "codex-local-session-placeholder");
+      return hasRealLocalRecord || (date === localCalendarDate() && !hasDeferredLocalRecord);
+    };
     const dedupeMergedThreads = (threads: Array<{ thread: import("../core/domain.js").Thread }>) => {
       const ordered: Array<{ thread: import("../core/domain.js").Thread }> = [];
       const indexByThreadId = new Map<string, number>();
@@ -89,11 +94,11 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
         const currentIsPlaceholder = current.thread.source === "codex-local-session-placeholder";
         const entryIsPlaceholder = entry.thread.source === "codex-local-session-placeholder";
         const preferred =
-          currentIsPlaceholder ? current
-            : entryIsPlaceholder ? entry
-              : current.thread.source === "codex-local-session" ? current
-                : entry.thread.source === "codex-local-session" ? entry
-                  : current.thread.createdAt <= entry.thread.createdAt ? current : entry;
+          currentIsPlaceholder && !entryIsPlaceholder ? entry
+            : entryIsPlaceholder && !currentIsPlaceholder ? current
+            : current.thread.source === "codex-local-session" ? current
+              : entry.thread.source === "codex-local-session" ? entry
+                : current.thread.createdAt <= entry.thread.createdAt ? current : entry;
         ordered[existingIndex] = preferred;
       }
       return ordered;
@@ -119,7 +124,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
               .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
           if (typeof limit === "number" && options.forceMode === true) {
             const localRecords = await localSource.collectRecordsByDate(date, limit);
-            shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
+            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
             return sortMergedRecords([...legacyRecords, ...localRecords]);
           }
           if (typeof limit === "number") {
@@ -129,15 +134,15 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
               previewLocalRecords.filter((record) => record.thread.source === "codex-local-session-placeholder").length
             );
             if (parseBudget === 0) {
-              shouldPersistBaseline = previewLocalRecords.length > 0 || date === localCalendarDate();
+              shouldPersistBaseline = shouldPersistFromLocalRecords(previewLocalRecords, date);
               return sortMergedRecords([...legacyRecords, ...previewLocalRecords]);
             }
             const localRecords = await localSource.collectRecordsByDate(date, parseBudget);
-            shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
+            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
             return sortMergedRecords([...legacyRecords, ...localRecords]);
           }
           const localRecords = await localSource.collectRecordsByDate(date, limit);
-          shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
+          shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
           return sortMergedRecords([...legacyRecords, ...localRecords]);
         },
         collectByDate: async (date: string, limit?: number) => {

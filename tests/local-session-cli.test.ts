@@ -1496,7 +1496,7 @@ test("refresh today force-refresh prefers the local copy when legacy and local r
   }
 });
 
-test("refresh today with limit preserves a deferred local placeholder over a legacy duplicate", async () => {
+test("refresh today keeps a real migrated thread when the local copy is deferred", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-placeholder-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1538,11 +1538,64 @@ test("refresh today with limit preserves a deferred local placeholder over a leg
         { ...process.env, ANKI_CONNECT_DISABLED: "1" }
       ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number; summary: unknown };
 
-      assert.equal(result.threads_collected, 0);
+      assert.equal(result.threads_collected, 1);
+      assert.equal(result.partial_refresh, false);
+      assert.equal(result.remaining_thread_count, 0);
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today does not persist the first cutoff from placeholder-only scans", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-placeholder-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-09";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: `${date}T08:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+      await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+      await writeFile(
+        join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+        ].join(""),
+        "utf8"
+      );
+
+      const result = await executeCli(
+        ["refresh", "today", "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { partial_refresh: boolean; remaining_thread_count: number };
+
       assert.equal(result.partial_refresh, true);
       assert.equal(result.remaining_thread_count, 1);
-      assert.equal(result.summary, null);
     });
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+    } finally {
+      reopenedDb.close();
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
