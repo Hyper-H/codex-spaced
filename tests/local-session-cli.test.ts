@@ -1834,6 +1834,44 @@ test("import local does not advance the baseline when the day is only partially 
   }
 });
 
+test("import local does not clear the same-day cutoff when no local sessions are imported", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-empty-import-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const cutoffCreatedAt = `${date}T12:00:00.000Z`;
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: date,
+      cutoffCreatedAt,
+      setAt: cutoffCreatedAt
+    });
+    db.close();
+
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.partial_refresh, false);
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, cutoffCreatedAt);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("import history does not advance the baseline when any selected day is partial", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-partial-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1875,6 +1913,34 @@ test("import history does not advance the baseline when any selected day is part
     ) as { days: Array<{ partial_refresh: boolean }> };
 
     assert.equal(result.days.some((day) => day.partial_refresh === true), true);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import history does not advance the baseline when the selected range imports nothing", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-empty-range-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const fromDate = "2026-04-07";
+  const toDate = "2026-04-08";
+
+  try {
+    const result = await executeCli(
+      ["import", "history", "--from", fromDate, "--to", toDate, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { days: Array<{ threads_collected: number; partial_refresh: boolean }> };
+
+    assert.equal(result.days.every((day) => day.threads_collected === 0), true);
+    assert.equal(result.days.every((day) => day.partial_refresh === false), true);
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);

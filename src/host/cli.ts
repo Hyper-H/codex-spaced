@@ -771,7 +771,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "import local") {
       stage = "import local";
       const result = await app.runDaily(pipelineOptions);
-      if (!result.partialRefresh) {
+      if (!result.partialRefresh && result.threadsCollected > 0) {
         updateHistoryImportBaseline(repo, date, date);
       }
       if (result.ankiSync) {
@@ -807,22 +807,22 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "import history";
       const days = [];
       let hasPartialRefresh = false;
-      let lastImportedDate: string | null = null;
+      const importedDates: string[] = [];
       for (const historyDate of enumerateDates(from!, to!)) {
         const result = await app.runDaily({
           ...pipelineOptions,
           date: historyDate
         });
         hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
-        if (!result.partialRefresh) {
-          lastImportedDate = historyDate;
+        if (!result.partialRefresh && result.threadsCollected > 0) {
+          importedDates.push(historyDate);
         }
         if (result.ankiSync) {
           try {
             assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
           } catch (error) {
-            if (!hasPartialRefresh && lastImportedDate !== null) {
-              updateHistoryImportBaseline(repo, from!, lastImportedDate);
+            if (!hasPartialRefresh && importedDates.length > 0) {
+              updateHistoryImportBaselineForDates(repo, importedDates);
             }
             throw error;
           }
@@ -833,8 +833,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           anki_sync_status: result.ankiSync?.status ?? null
         });
       }
-      if (!hasPartialRefresh) {
-        updateHistoryImportBaseline(repo, from!, to!);
+      if (!hasPartialRefresh && importedDates.length > 0) {
+        updateHistoryImportBaselineForDates(repo, importedDates);
       }
       return withDebug({
         from: from,
