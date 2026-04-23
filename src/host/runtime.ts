@@ -45,10 +45,11 @@ function resolveLocalSessionBaseline(
   if (existing) {
     return existing;
   }
+  const today = localCalendarDate();
   if (options.baselineDate) {
-    return createStartFromNowBaseline(options.baselineDate, nowIso());
+    return createStartFromNowBaseline(options.baselineDate <= today ? options.baselineDate : today, nowIso());
   }
-  const baselineDate = options.baselineDate ?? localCalendarDate();
+  const baselineDate = options.baselineDate ?? today;
   return createStartFromNowBaseline(baselineDate);
 }
 

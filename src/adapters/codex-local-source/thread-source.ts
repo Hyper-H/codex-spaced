@@ -206,6 +206,26 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         knownState.fileMtimeMs === file.stats.mtimeMs
       ) {
         if (cachedThread) {
+          const sessionFile = await readSessionFile(file.sessionPath);
+          if (sessionFile.contentHash !== knownState.contentHash) {
+            const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
+            if (!thread) {
+              continue;
+            }
+            if (!this.shouldIncludeThread(thread)) {
+              continue;
+            }
+            records.push({
+              thread,
+              sessionId: thread.threadId,
+              rootKind: file.rootKind,
+              sessionPath: file.sessionPath,
+              fileSize: file.stats.size,
+              fileMtimeMs: file.stats.mtimeMs,
+              contentHash: sessionFile.contentHash
+            } satisfies LocalSessionThreadRecord);
+            continue;
+          }
           if (!this.shouldIncludeThread(cachedThread)) {
             continue;
           }

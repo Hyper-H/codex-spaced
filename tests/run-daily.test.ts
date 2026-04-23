@@ -1300,12 +1300,12 @@ test("collectThreads applies record limits after filtering unchanged local sessi
   const writer = new MemoryWriter();
   const date = "2026-04-03";
   const unchangedThread = {
-    threadId: "unchanged-local",
-    title: "Unchanged local",
+    threadId: "legacy-thread",
+    title: "Legacy thread",
     createdAt: `${date}T09:00:00.000Z`,
     date,
-    source: "codex-local-session" as const,
-    messages: [{ role: "user" as const, content: "same local content" }]
+    source: "codex-export" as const,
+    messages: [{ role: "user" as const, content: "same legacy content" }]
   };
   const newThread = {
     threadId: "new-local",
@@ -1323,9 +1323,9 @@ test("collectThreads applies record limits after filtering unchanged local sessi
       const records: LocalSessionThreadRecord[] = [
         {
           thread: unchangedThread,
-          sessionId: unchangedThread.threadId,
+          sessionId: `legacy:${unchangedThread.threadId}`,
           rootKind: "sessions",
-          sessionPath: "C:\\temp\\unchanged-local.jsonl",
+          sessionPath: `legacy:${unchangedThread.threadId}`,
           fileSize: 100,
           fileMtimeMs: 1,
           contentHash: "unchanged"

@@ -667,6 +667,35 @@ test("legacy backfills do not persist the first local-session baseline", async (
   }
 });
 
+test("future-dated first runs clamp the initial local-session baseline to today", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-future-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const today = "2026-04-10";
+  const futureDate = "2026-04-11";
+
+  try {
+    await withMockedNow(`${today}T12:00:00.000Z`, async () => {
+      await executeCli(
+        ["collect", "--date", futureDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      );
+
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, today);
+      } finally {
+        db.close();
+      }
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding omits days that only have unstable local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1743,12 +1772,13 @@ test("import local dry-run reuses cached import state for unchanged corrupted fi
     await writeFile(sessionPath, corruptedContents, "utf8");
     await utimes(sessionPath, new Date(originalStats.mtimeMs), new Date(originalStats.mtimeMs));
 
-    const result = await executeCli(
-      ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { threads_collected: number };
-
-    assert.equal(result.threads_collected, 0);
+    await assert.rejects(
+      () => executeCli(
+        ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ),
+      /Invalid JSONL event/
+    );
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

@@ -67,6 +67,7 @@ export interface ReviewHistoryEntry {
 }
 
 export interface RecallRepository {
+  hasNonLocalThreads(): boolean;
   hasLearningData(): boolean;
   hasLocalSessionImportData(): boolean;
   upsertThreads(threads: Thread[]): number;
