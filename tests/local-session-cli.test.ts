@@ -488,7 +488,7 @@ test("dashboard today shows onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
+test("run daily preserves legacy imported threads without initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -520,7 +520,7 @@ test("run daily preserves legacy imported threads while initializing the first l
         const reopenedRepo = new SqliteRepository(reopenedDb);
         assert.equal(result.threads_collected, 0);
         assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-        assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
       } finally {
         reopenedDb.close();
       }
@@ -1035,7 +1035,7 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
-test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
+test("refresh today does not initialize the first local-session cutoff on migrated databases when no local records exist", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1064,10 +1064,53 @@ test("refresh today initializes the first local-session cutoff on migrated datab
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
     } finally {
       reopenedDb.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today with a legacy-first limited batch defers later malformed local sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-legacy-first-limit-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-09";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: `${date}T08:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      "{ bad json }\n"
+    );
+
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const result = await executeCli(
+        ["refresh", "today", "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+      assert.equal(result.threads_collected, 1);
+      assert.equal(result.partial_refresh, true);
+      assert.equal(result.remaining_thread_count, 1);
+    });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
