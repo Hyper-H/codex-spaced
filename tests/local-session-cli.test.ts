@@ -438,7 +438,7 @@ test("dashboard today hides onboarding after start-from-now has been acknowledge
   }
 });
 
-test("dashboard today skips onboarding when legacy learning data exists without a local-session baseline", async () => {
+test("dashboard today shows onboarding when legacy learning data exists without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -479,10 +479,10 @@ test("dashboard today skips onboarding when legacy learning data exists without 
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { onboarding: { mode: string } | null; summary: { title: string } | null; snapshot_path: string };
 
-    assert.equal(result.onboarding, null);
+    assert.equal(result.onboarding?.mode, "local_session_onboarding");
     assert.equal(result.summary?.title, `Daily Learning Log - ${date}`);
     const html = await readFile(result.snapshot_path, "utf8");
-    assert.doesNotMatch(html, /Codex Recall Setup/);
+    assert.match(html, /Codex Recall Setup/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -2023,6 +2023,53 @@ test("failed refresh today after a successful local import still persists the cu
         ).catch(() => undefined);
       return Promise.resolve();
     });
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+    } finally {
+      reopenedDb.close();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("failed import history after a successful local import still persists the history baseline", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-history-sync-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "successful history import before sync failure" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Persist history setup even if sync fails.\nLearned:\n- Import state should survive post-import sync failures.\nReview:\nQ: What should history setup remember after sync failure?\nA: The imported history date.\nTags: history, sync" }] } })
+      ].join("")
+    );
+
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
+      if (payload.action === "deckNames") {
+        return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+    };
+
+    await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_ENABLED: "1" }
+    ).catch(() => undefined);
 
     const reopenedDb = openDatabase(dbPath);
     try {

@@ -284,7 +284,7 @@ function shouldRenderLocalSessionOnboarding(
   }
   const baseline = repo.getLocalSessionBaseline();
   if (baseline === null) {
-    return !repo.hasLearningData() || repo.hasLocalSessionImportData();
+    return true;
   }
   return !repo.hasLearningData() && !repo.hasLocalSessionImportData() && !repo.getLocalSessionSetupAcknowledged();
 }
@@ -632,6 +632,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             });
             try {
               let hasPartialRefresh = false;
+              const importedDates: string[] = [];
               for (const selectedDate of dates) {
                 const result = await actionRuntime.app.runDaily({
                   date: selectedDate,
@@ -640,8 +641,18 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
                   debug: false
                 });
                 hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
+                if (!result.partialRefresh) {
+                  importedDates.push(selectedDate);
+                }
                 if (result.ankiSync) {
-                  assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
+                  try {
+                    assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
+                  } catch (error) {
+                    if (!hasPartialRefresh && importedDates.length > 0) {
+                      updateHistoryImportBaselineForDates(actionRuntime.repo, importedDates);
+                    }
+                    throw error;
+                  }
                 }
               }
               if (!hasPartialRefresh) {
@@ -794,14 +805,25 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       stage = "import history";
       const days = [];
       let hasPartialRefresh = false;
+      let lastImportedDate: string | null = null;
       for (const historyDate of enumerateDates(from!, to!)) {
         const result = await app.runDaily({
           ...pipelineOptions,
           date: historyDate
         });
         hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
+        if (!result.partialRefresh) {
+          lastImportedDate = historyDate;
+        }
         if (result.ankiSync) {
-          assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
+          try {
+            assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
+          } catch (error) {
+            if (!hasPartialRefresh && lastImportedDate !== null) {
+              updateHistoryImportBaseline(repo, from!, lastImportedDate);
+            }
+            throw error;
+          }
         }
         days.push({
           date: historyDate,
