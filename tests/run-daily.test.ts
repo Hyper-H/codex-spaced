@@ -1291,3 +1291,74 @@ test("previewDailyPipeline marks record-based limits as partial refreshes", asyn
   assert.equal(result.summary, null);
   assert.equal(result.cards.length, 0);
 });
+
+test("collectThreads applies record limits after filtering unchanged local sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-recall-record-limit-filter-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const writer = new MemoryWriter();
+  const date = "2026-04-03";
+  const unchangedThread = {
+    threadId: "unchanged-local",
+    title: "Unchanged local",
+    createdAt: `${date}T09:00:00.000Z`,
+    date,
+    source: "codex-local-session" as const,
+    messages: [{ role: "user" as const, content: "same local content" }]
+  };
+  const newThread = {
+    threadId: "new-local",
+    title: "New local",
+    createdAt: `${date}T10:00:00.000Z`,
+    date,
+    source: "codex-local-session" as const,
+    messages: [{ role: "user" as const, content: "new actionable local content" }]
+  };
+  const source = {
+    async collectByDate() {
+      return [];
+    },
+    async collectRecordsByDate(_date: string, limit?: number): Promise<LocalSessionThreadRecord[]> {
+      const records: LocalSessionThreadRecord[] = [
+        {
+          thread: unchangedThread,
+          sessionId: unchangedThread.threadId,
+          rootKind: "sessions",
+          sessionPath: "C:\\temp\\unchanged-local.jsonl",
+          fileSize: 100,
+          fileMtimeMs: 1,
+          contentHash: "unchanged"
+        },
+        {
+          thread: newThread,
+          sessionId: newThread.threadId,
+          rootKind: "sessions",
+          sessionPath: "C:\\temp\\new-local.jsonl",
+          fileSize: 120,
+          fileMtimeMs: 2,
+          contentHash: "new"
+        }
+      ];
+      return typeof limit === "number" ? records.slice(0, limit) : records;
+    }
+  };
+
+  try {
+    repo.upsertThreads([unchangedThread]);
+
+    const result = await collectThreads(source, repo, writer, {
+      date,
+      dryRun: false,
+      force: false,
+      debug: false,
+      limit: 1
+    });
+
+    assert.deepEqual(result.threads.map((thread) => thread.threadId), ["new-local"]);
+    assert.equal(result.remainingThreadCount, 0);
+  } finally {
+    db.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
