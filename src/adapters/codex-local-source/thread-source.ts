@@ -170,8 +170,12 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         ? new Map([...this.options.knownStatesByPath.values()].map((state) => [state.sessionId, state]))
         : undefined;
     const cachedThreadsById = this.options.loadCachedThreadsByDate
-      ? new Map(this.options.loadCachedThreadsByDate(date).map((thread) => [thread.threadId, thread]))
-      : this.options.cachedThreadsById;
+      ? new Map(this.options.loadCachedThreadsByDate(date)
+        .filter((thread) => thread.source === "codex-local-session")
+        .map((thread) => [thread.threadId, thread]))
+      : this.options.cachedThreadsById
+        ? new Map([...this.options.cachedThreadsById.entries()].filter(([, thread]) => thread.source === "codex-local-session"))
+        : undefined;
     let remainingParseBudget = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
     const records: LocalSessionThreadRecord[] = [];
     for (const file of files) {

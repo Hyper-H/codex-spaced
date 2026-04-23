@@ -160,6 +160,7 @@ export async function previewLocalSessionDates(
     outputDir: workspace
   }, { ...process.env, ANKI_CONNECT_DISABLED: "1" }, {
     allowHistory: true,
+    forceMode: false,
     ...(normalizedDates[0] ? { baselineDate: normalizedDates[0] } : {})
   });
 
@@ -218,7 +219,8 @@ export async function previewLocalSessionDay(
     outputDir: workspace
   }, { ...process.env, ANKI_CONNECT_DISABLED: "1" }, {
     allowHistory: options.allowHistory === true,
-    baselineDate: date
+    baselineDate: date,
+    forceMode: options.force === true
   });
 
   try {

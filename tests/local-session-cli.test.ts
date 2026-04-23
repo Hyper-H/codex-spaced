@@ -580,6 +580,49 @@ test("run daily still ingests new local sessions on upgraded databases without a
   }
 });
 
+test("run daily with a limit still processes actionable local sessions on upgraded databases", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-limit-batch-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: "2026-04-08T08:00:00.000Z",
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T13:00:00.000Z", payload: { type: "user_message", message: "actionable local session should fill the batch" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean };
+
+    assert.equal(result.threads_collected, 1);
+    assert.equal(result.partial_refresh, false);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("legacy backfills do not persist the first local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-legacy-backfill-baseline-"));
   const sessionsRoot = join(workspace, "sessions");

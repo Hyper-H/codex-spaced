@@ -494,7 +494,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
 
     runtime = createRuntime(paths, env, {
       allowHistory: isHistoryCommand || command === "import local",
-      baselineDate: date
+      baselineDate: date,
+      forceMode: command === "refresh today" || pipelineOptions.force === true
     });
     const app = runtime.app;
     const repo = runtime.repo;
@@ -628,6 +629,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             }
             const actionRuntime = createRuntime(paths, env, {
               allowHistory: true,
+              forceMode: false,
               ...(dates[0] ? { baselineDate: dates[0] } : {})
             });
             try {
@@ -665,7 +667,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
             interactiveDate = refreshDate;
-            const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate });
+            const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate, forceMode: true });
             try {
               const result = await actionRuntime.app.runDaily({
                 date: refreshDate,
@@ -852,7 +854,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      runtime = createRuntime(paths, env, { baselineDate: date });
+      runtime = createRuntime(paths, env, { baselineDate: date, forceMode: true });
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,

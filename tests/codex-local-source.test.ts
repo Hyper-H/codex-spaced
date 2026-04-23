@@ -792,3 +792,59 @@ test("LocalSessionThreadSource reuses cached threads when file metadata is uncha
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("LocalSessionThreadSource ignores non-local cached rows when metadata is unchanged", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-nonlocal-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const filePath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "real local session" } })
+      ].join("")
+    );
+    const stats = await import("node:fs/promises").then(({ stat }) => stat(filePath));
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      knownStatesByPath: new Map([[
+        filePath,
+        {
+          sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          rootKind: "sessions",
+          sessionPath: filePath,
+          date,
+          fileSize: stats.size,
+          fileMtimeMs: stats.mtimeMs,
+          contentHash: "cached",
+          firstSeenAt: "2026-04-08T09:00:00.000Z",
+          lastSeenAt: "2026-04-08T09:00:00.000Z",
+          importedAt: "2026-04-08T09:00:00.000Z"
+        }
+      ]]),
+      cachedThreadsById: new Map([[
+        "019cecd5-ae16-7113-98d3-add9f999a47a",
+        {
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          title: "Legacy cached thread",
+          createdAt: "2026-04-08T09:00:00.000Z",
+          date,
+          source: "codex-export",
+          messages: [{ role: "user", content: "stale legacy content" }]
+        }
+      ]])
+    });
+
+    const records = await source.collectRecordsByDate(date);
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.thread.source, "codex-local-session");
+    assert.equal(records[0]?.thread.messages[0]?.content, "real local session");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

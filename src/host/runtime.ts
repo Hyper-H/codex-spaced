@@ -25,6 +25,7 @@ export interface RuntimePaths {
 export interface RuntimeSourceOptions {
   allowHistory?: boolean;
   baselineDate?: string | null;
+  forceMode?: boolean;
 }
 
 function defaultCodexRoot(): string {
@@ -115,7 +116,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
           const sortMergedRecords = (records: LocalSessionThreadRecord[]) =>
             dedupeMergedThreads(records)
               .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
-          if (typeof limit === "number") {
+          if (typeof limit === "number" && options.forceMode === true) {
             const previewLocalRecords = await localSource.collectRecordsByDate(date, 0);
             const previewMerged = sortMergedRecords([...legacyRecords, ...previewLocalRecords]);
             const previewWindow = previewMerged.slice(0, limit);
