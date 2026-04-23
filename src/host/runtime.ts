@@ -129,6 +129,20 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
             shouldPersistBaseline = previewLocalRecords.length > 0 || date === localCalendarDate();
             return previewMerged;
           }
+          if (typeof limit === "number") {
+            const previewLocalRecords = await localSource.collectRecordsByDate(date, 0);
+            const parseBudget = Math.min(
+              limit,
+              previewLocalRecords.filter((record) => record.thread.source === "codex-local-session-placeholder").length
+            );
+            if (parseBudget === 0) {
+              shouldPersistBaseline = previewLocalRecords.length > 0 || date === localCalendarDate();
+              return sortMergedRecords([...legacyRecords, ...previewLocalRecords]);
+            }
+            const localRecords = await localSource.collectRecordsByDate(date, parseBudget);
+            shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
+            return sortMergedRecords([...legacyRecords, ...localRecords]);
+          }
           const localRecords = await localSource.collectRecordsByDate(date, limit);
           shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
           return sortMergedRecords([...legacyRecords, ...localRecords]);

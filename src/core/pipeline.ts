@@ -31,11 +31,8 @@ export async function collectThreads(
 ) {
   assertValidDate(options.date);
   const withRecords = source as Partial<ThreadSourceWithRecords>;
-  const recordLimit = options.force || !repo.hasNonLocalThreads()
-    ? options.limit
-    : undefined;
   const allRecords = typeof withRecords.collectRecordsByDate === "function"
-    ? await withRecords.collectRecordsByDate(options.date, recordLimit)
+    ? await withRecords.collectRecordsByDate(options.date, options.limit)
     : null;
   const allThreads = allRecords ? allRecords.map((record) => record.thread) : await source.collectByDate(options.date);
   const placeholderThreadIds = new Set(
