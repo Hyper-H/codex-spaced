@@ -591,7 +591,7 @@ test("collect dry-run uses repository-aware batching on a warm database", async 
 
 test("early validation failures still emit structured debug context", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-recall-debug-validation-"));
-  const sessionsRoot = join(workspace, "sessions");
+  const sessionsRoot = join(workspace, "custom-local-root");
   const archivedRoot = join(workspace, "archived_sessions");
   await assert.rejects(
     async () => {
@@ -602,7 +602,7 @@ test("early validation failures still emit structured debug context", async () =
         assert.equal(diagnostic.debug.command, "collect");
         assert.equal(diagnostic.debug.stage, "validation");
         assert.equal(diagnostic.debug.date, "2026-04-03");
-        assert.match(String(diagnostic.debug.input_path ?? ""), /sessions$/);
+        assert.equal(String(diagnostic.debug.input_path ?? ""), sessionsRoot);
         throw error;
       }
     },

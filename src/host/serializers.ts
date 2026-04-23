@@ -190,6 +190,9 @@ export function serializeLocalSessionOnboarding(data: LocalSessionOnboardingData
           total_estimated_cards: data.preview.totalEstimatedCards
         }
       : null,
-    start_from_now_date: data.startFromNowDate
+    start_from_now_date: data.startFromNowDate,
+    history_import_command: data.historyImportCommand,
+    refresh_today_command: data.refreshTodayCommand,
+    dashboard_serve_command: data.dashboardServeCommand
   };
 }

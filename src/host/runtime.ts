@@ -192,7 +192,7 @@ export function defaultPaths(date: string, overrides: Record<string, string | bo
     inputPath:
       useJsonInput
         ? String(overrides.input)
-        : join(codexRoot, "sessions"),
+        : sessionsRoot,
     sessionsRoot,
     archivedSessionsRoot:
       typeof overrides["archived-sessions-root"] === "string"

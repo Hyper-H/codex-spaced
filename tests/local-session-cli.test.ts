@@ -326,10 +326,22 @@ test("dashboard today renders onboarding when local-session baseline is not init
     const result = await executeCli(
       ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-    ) as { onboarding: { mode: string; history_days: Array<unknown> } | null; snapshot_path: string };
+    ) as {
+      onboarding: {
+        mode: string;
+        history_days: Array<unknown>;
+        history_import_command: string;
+        refresh_today_command: string;
+        dashboard_serve_command: string;
+      } | null;
+      snapshot_path: string;
+    };
 
     assert.equal(result.onboarding?.mode, "local_session_onboarding");
     assert.equal(result.onboarding?.history_days.length, 1);
+    assert.match(result.onboarding?.history_import_command ?? "", /import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run/);
+    assert.match(result.onboarding?.refresh_today_command ?? "", /refresh today/);
+    assert.match(result.onboarding?.dashboard_serve_command ?? "", /dashboard today --date .* --serve/);
     assert.equal(existsSync(result.snapshot_path), true);
     const html = await readFile(result.snapshot_path, "utf8");
     assert.match(html, /Codex Recall Setup/);
