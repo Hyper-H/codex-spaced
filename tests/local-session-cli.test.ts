@@ -4,7 +4,12 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { executeCli, importDashboardHistorySelection } from "../src/host/cli.js";
+import {
+  acknowledgeDashboardStartFromNow,
+  executeCli,
+  importDashboardHistorySelection,
+  refreshDashboardTodaySelection
+} from "../src/host/cli.js";
 import { generateCards } from "../src/core/cards.js";
 import { extractLearning } from "../src/core/extractor.js";
 import { scheduleNextReview } from "../src/core/scheduler.js";
@@ -446,6 +451,32 @@ test("dashboard today hides onboarding after start-from-now has been acknowledge
 
     assert.equal(result.onboarding, null);
   } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard start-from-now preserves an existing same-day cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-preserve-cutoff-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const originalCutoff = `${date}T08:30:00.000Z`;
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.setLocalSessionBaseline({
+      mode: "start_from_now",
+      effectiveFrom: date,
+      cutoffCreatedAt: originalCutoff,
+      setAt: originalCutoff
+    });
+
+    acknowledgeDashboardStartFromNow(repo, date);
+
+    assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, originalCutoff);
+    assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+  } finally {
+    db.close();
     await rm(workspace, { recursive: true, force: true });
   }
 });
@@ -1347,6 +1378,59 @@ test("refresh today with a legacy-first limited batch defers later malformed loc
       assert.equal(result.partial_refresh, true);
       assert.equal(result.remaining_thread_count, 1);
     });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("refresh today with a legacy-first limited batch still imports later local sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-legacy-first-local-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-09";
+  const localThreadId = "019cecd5-ae16-7113-98d3-add9f999later";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: `${date}T08:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    const result = await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T13-00-00-${localThreadId}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: localThreadId } }),
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "later local session should still be parsed" } })
+        ].join("")
+      );
+
+      return executeCli(
+        ["refresh", "today", "--limit", "1", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      );
+    }) as { threads_collected: number };
+
+    assert.equal(result.threads_collected, 1);
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.ok(reopenedRepo.listThreadsByDate(date).some((thread) => thread.threadId === localThreadId));
+    } finally {
+      reopenedDb.close();
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -2507,6 +2591,62 @@ test("refresh today retries still scan local sessions after an Anki sync failure
     )) as { threads_collected: number };
 
     assert.equal(retryResult.threads_collected, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard refresh today persists the cutoff before surfacing sync failures", async () => {
+  const originalFetch = globalThis.fetch;
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-refresh-sync-fail-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999dash.jsonl`,
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999dash" } }),
+        line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "dashboard refresh should persist cutoff before sync failure" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Persist the cutoff before surfacing sync failures.\nLearned:\n- Dashboard refresh should match CLI refresh persistence ordering.\nReview:\nQ: What should happen to the cutoff if sync fails after a successful refresh import?\nA: The cutoff should already be saved.\nTags: refresh, cutoff" }] } })
+      ].join("")
+    );
+
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
+      if (payload.action === "deckNames") {
+        return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: [], error: null }), { status: 200 });
+    };
+
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      await refreshDashboardTodaySelection(
+        defaultPaths(date, {
+          db: dbPath,
+          "output-dir": outputDir,
+          "sessions-root": sessionsRoot,
+          "archived-sessions-root": archivedRoot
+        }),
+        { ...process.env, ANKI_CONNECT_ENABLED: "1" },
+        date
+      ).catch(() => undefined);
+    });
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, `${date}T12:00:00.000Z`);
+    } finally {
+      reopenedDb.close();
+    }
   } finally {
     globalThis.fetch = originalFetch;
     await rm(workspace, { recursive: true, force: true });

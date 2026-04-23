@@ -27,7 +27,6 @@ import {
   persistLocalSessionBaseline,
   previewLocalSessionDay,
   previewLocalSessionHistory,
-  setLocalSessionBaselineToNow,
   updateHistoryImportBaseline,
   updateHistoryImportBaselineForDates
 } from "./local-session.js";
@@ -289,6 +288,14 @@ function shouldRenderLocalSessionOnboarding(
   return !repo.getLocalSessionSetupAcknowledged();
 }
 
+export function acknowledgeDashboardStartFromNow(
+  repo: RecallRepository,
+  date = localCalendarDate()
+): void {
+  ensureLocalSessionBaseline(repo, date);
+  repo.setLocalSessionSetupAcknowledged(true);
+}
+
 function completeHistoryImportSetup(
   repo: RecallRepository,
   dates: string[]
@@ -342,6 +349,31 @@ export async function importDashboardHistorySelection(
     if (!hasPartialRefresh) {
       completeHistoryImportSetup(actionRuntime.repo, dates);
     }
+  } finally {
+    actionRuntime.close();
+  }
+}
+
+export async function refreshDashboardTodaySelection(
+  paths: ReturnType<typeof defaultPaths>,
+  env: NodeJS.ProcessEnv,
+  date = localCalendarDate()
+) {
+  const actionRuntime = createRuntime(paths, env, { baselineDate: date, forceMode: true });
+  try {
+    const result = await actionRuntime.app.runDaily({
+      date,
+      dryRun: false,
+      force: true,
+      debug: false
+    });
+    if (actionRuntime.localSessionBaseline !== null && actionRuntime.shouldPersistLocalSessionBaseline()) {
+      persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, date);
+    }
+    if (result.ankiSync) {
+      assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
+    }
+    return result;
   } finally {
     actionRuntime.close();
   }
@@ -674,8 +706,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             interactiveDate = localCalendarDate();
             const baselineRuntime = createRuntime(paths, env, { baselineDate: interactiveDate });
             try {
-              setLocalSessionBaselineToNow(baselineRuntime.repo);
-              baselineRuntime.repo.setLocalSessionSetupAcknowledged(true);
+              acknowledgeDashboardStartFromNow(baselineRuntime.repo, interactiveDate);
             } finally {
               baselineRuntime.close();
             }
@@ -684,23 +715,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
             interactiveDate = refreshDate;
-            const actionRuntime = createRuntime(paths, env, { baselineDate: refreshDate, forceMode: true });
-            try {
-              const result = await actionRuntime.app.runDaily({
-                date: refreshDate,
-                dryRun: false,
-                force: true,
-                debug: false
-              });
-              if (result.ankiSync) {
-                assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");
-              }
-              if (actionRuntime.localSessionBaseline !== null && actionRuntime.shouldPersistLocalSessionBaseline()) {
-                persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, refreshDate);
-              }
-            } finally {
-              actionRuntime.close();
-            }
+            await refreshDashboardTodaySelection(paths, env, refreshDate);
           }
         });
         return withDebug({

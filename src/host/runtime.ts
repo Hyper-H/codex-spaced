@@ -118,16 +118,9 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
             dedupeMergedThreads(records)
               .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
           if (typeof limit === "number" && options.forceMode === true) {
-            const previewLocalRecords = await localSource.collectRecordsByDate(date, 0);
-            const previewMerged = sortMergedRecords([...legacyRecords, ...previewLocalRecords]);
-            const previewWindow = previewMerged.slice(0, limit);
-            if (!previewWindow.every((record) => record.thread.source !== "codex-local-session" && record.thread.source !== "codex-local-session-placeholder")) {
-              const localRecords = await localSource.collectRecordsByDate(date, limit);
-              shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
-              return sortMergedRecords([...legacyRecords, ...localRecords]);
-            }
-            shouldPersistBaseline = previewLocalRecords.length > 0 || date === localCalendarDate();
-            return previewMerged;
+            const localRecords = await localSource.collectRecordsByDate(date, limit);
+            shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
+            return sortMergedRecords([...legacyRecords, ...localRecords]);
           }
           if (typeof limit === "number") {
             const previewLocalRecords = await localSource.collectRecordsByDate(date, 0);
