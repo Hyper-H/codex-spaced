@@ -502,6 +502,52 @@ test("dashboard history import acknowledges onboarding after a successful import
   }
 });
 
+test("dashboard today hides onboarding after a successful CLI run daily import", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-run-daily-acknowledged-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-15-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:15:00.000Z", payload: { type: "user_message", message: "CLI run daily should finish setup" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: A successful CLI import should suppress onboarding on the dashboard.\nLearned:\n- CLI-first setup needs the same completion marker as the interactive dashboard.\nReview:\nQ: What should dashboard today do after a successful CLI run daily import?\nA: Show the real dashboard instead of the onboarding flow.\nTags: onboarding, cli" }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string } | null };
+
+    assert.equal(result.onboarding, null);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today shows onboarding when legacy learning data exists without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");

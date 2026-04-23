@@ -277,7 +277,7 @@ function help(): string {
 
 function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
-  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "hasLearningData" | "hasLocalSessionImportData" | "getLocalSessionSetupAcknowledged">
+  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "getLocalSessionSetupAcknowledged">
 ): boolean {
   if (useJsonInput) {
     return false;
@@ -289,7 +289,7 @@ function shouldRenderLocalSessionOnboarding(
   return !repo.getLocalSessionSetupAcknowledged();
 }
 
-export function completeDashboardHistoryImport(
+function completeHistoryImportSetup(
   repo: RecallRepository,
   dates: string[]
 ): void {
@@ -333,14 +333,14 @@ export async function importDashboardHistorySelection(
           assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
         } catch (error) {
           if (!hasPartialRefresh && importedDates.length > 0) {
-            completeDashboardHistoryImport(actionRuntime.repo, importedDates);
+            completeHistoryImportSetup(actionRuntime.repo, importedDates);
           }
           throw error;
         }
       }
     }
     if (!hasPartialRefresh) {
-      completeDashboardHistoryImport(actionRuntime.repo, dates);
+      completeHistoryImportSetup(actionRuntime.repo, dates);
     }
   } finally {
     actionRuntime.close();
@@ -757,6 +757,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (!paths.useJsonInput && runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
       }
+      if (!paths.useJsonInput && !result.partialRefresh && result.threadsCollected > 0) {
+        repo.setLocalSessionSetupAcknowledged(true);
+      }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "run daily");
       }
@@ -790,6 +793,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       const result = await app.runDaily(pipelineOptions);
       if (!result.partialRefresh && result.threadsCollected > 0) {
         updateHistoryImportBaseline(repo, date, date);
+        repo.setLocalSessionSetupAcknowledged(true);
       }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "import local");
@@ -839,7 +843,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
           } catch (error) {
             if (!hasPartialRefresh && importedDates.length > 0) {
-              updateHistoryImportBaselineForDates(repo, importedDates);
+              completeHistoryImportSetup(repo, importedDates);
             }
             throw error;
           }
@@ -851,7 +855,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         });
       }
       if (!hasPartialRefresh && importedDates.length > 0) {
-        updateHistoryImportBaselineForDates(repo, importedDates);
+        completeHistoryImportSetup(repo, importedDates);
       }
       return withDebug({
         from: from,
@@ -879,6 +883,9 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       });
       if (runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
+      }
+      if (!paths.useJsonInput && !result.partialRefresh && result.threadsCollected > 0) {
+        runtime.repo.setLocalSessionSetupAcknowledged(true);
       }
       if (result.ankiSync) {
         assertSuccessfulAnkiSync(result.ankiSync, "refresh today");
