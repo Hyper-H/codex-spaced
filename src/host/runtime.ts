@@ -121,20 +121,20 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
             const previewWindow = previewMerged.slice(0, limit);
             if (!previewWindow.every((record) => record.thread.source !== "codex-local-session" && record.thread.source !== "codex-local-session-placeholder")) {
               const localRecords = await localSource.collectRecordsByDate(date, limit);
-              shouldPersistBaseline = localRecords.length > 0;
+              shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
               return sortMergedRecords([...legacyRecords, ...localRecords]);
             }
-            shouldPersistBaseline = previewLocalRecords.length > 0;
+            shouldPersistBaseline = previewLocalRecords.length > 0 || date === localCalendarDate();
             return previewMerged;
           }
           const localRecords = await localSource.collectRecordsByDate(date, limit);
-          shouldPersistBaseline = localRecords.length > 0;
+          shouldPersistBaseline = localRecords.length > 0 || date === localCalendarDate();
           return sortMergedRecords([...legacyRecords, ...localRecords]);
         },
         collectByDate: async (date: string, limit?: number) => {
           const legacyThreads = buildLegacyRecords(date).map((record) => record.thread);
           const localThreads = await localSource.collectByDate(date, limit);
-          shouldPersistBaseline = localThreads.length > 0;
+          shouldPersistBaseline = localThreads.length > 0 || date === localCalendarDate();
           const merged = dedupeMergedThreads([...legacyThreads.map((thread) => ({ thread })), ...localThreads.map((thread) => ({ thread }))]).map((entry) => entry.thread);
           const seen = new Set<string>();
           return merged

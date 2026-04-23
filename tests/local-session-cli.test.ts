@@ -488,7 +488,7 @@ test("dashboard today shows onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads without initializing the first local-session cutoff", async () => {
+test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -520,7 +520,7 @@ test("run daily preserves legacy imported threads without initializing the first
         const reopenedRepo = new SqliteRepository(reopenedDb);
         assert.equal(result.threads_collected, 0);
         assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+        assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
       } finally {
         reopenedDb.close();
       }
@@ -1035,7 +1035,7 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
-test("refresh today does not initialize the first local-session cutoff on migrated databases when no local records exist", async () => {
+test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1064,10 +1064,64 @@ test("refresh today does not initialize the first local-session cutoff on migrat
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
     } finally {
       reopenedDb.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a migrated same-day cutoff persists before the first local session appears", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-same-day-cutoff-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+
+  try {
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      repo.upsertThreads([{
+        threadId: "legacy-thread",
+        title: "Legacy imported thread",
+        createdAt: `${date}T08:00:00.000Z`,
+        date,
+        source: "codex-export",
+        messages: [{ role: "user", content: "legacy JSON import" }]
+      }]);
+    } finally {
+      db.close();
+    }
+
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      await executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      );
+    });
+
+    await withMockedNow(`${date}T14:00:00.000Z`, async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "same-day local session after first migrated run" } })
+        ].join("")
+      );
+
+      const result = await executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number };
+
+      assert.equal(result.threads_collected, 1);
+    });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

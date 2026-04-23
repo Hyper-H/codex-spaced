@@ -286,7 +286,7 @@ function shouldRenderLocalSessionOnboarding(
   if (baseline === null) {
     return true;
   }
-  return !repo.hasLearningData() && !repo.hasLocalSessionImportData() && !repo.getLocalSessionSetupAcknowledged();
+  return !repo.hasLocalSessionImportData() && !repo.getLocalSessionSetupAcknowledged();
 }
 
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
