@@ -289,6 +289,64 @@ function shouldRenderLocalSessionOnboarding(
   return !repo.getLocalSessionSetupAcknowledged();
 }
 
+export function completeDashboardHistoryImport(
+  repo: RecallRepository,
+  dates: string[]
+): void {
+  if (updateHistoryImportBaselineForDates(repo, dates) !== null) {
+    repo.setLocalSessionSetupAcknowledged(true);
+  }
+}
+
+export async function importDashboardHistorySelection(
+  paths: ReturnType<typeof defaultPaths>,
+  env: NodeJS.ProcessEnv,
+  selectedDates: string[]
+): Promise<void> {
+  const dates = [...new Set(selectedDates)].sort();
+  if (dates.length === 0) {
+    return;
+  }
+
+  const actionRuntime = createRuntime(paths, env, {
+    allowHistory: true,
+    forceMode: false,
+    ...(dates[0] ? { baselineDate: dates[0] } : {})
+  });
+
+  try {
+    let hasPartialRefresh = false;
+    const importedDates: string[] = [];
+    for (const selectedDate of dates) {
+      const result = await actionRuntime.app.runDaily({
+        date: selectedDate,
+        dryRun: false,
+        force: false,
+        debug: false
+      });
+      hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
+      if (!result.partialRefresh) {
+        importedDates.push(selectedDate);
+      }
+      if (result.ankiSync) {
+        try {
+          assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
+        } catch (error) {
+          if (!hasPartialRefresh && importedDates.length > 0) {
+            completeDashboardHistoryImport(actionRuntime.repo, importedDates);
+          }
+          throw error;
+        }
+      }
+    }
+    if (!hasPartialRefresh) {
+      completeDashboardHistoryImport(actionRuntime.repo, dates);
+    }
+  } finally {
+    actionRuntime.close();
+  }
+}
+
 export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
   const parsed = parseArgs(argv);
   if (parsed.positional.length === 0 || parsed.positional[0] === "help") {
@@ -622,48 +680,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
               baselineRuntime.close();
             }
           },
-          importHistory: async (selectedDates) => {
-            const dates = [...new Set(selectedDates)].sort();
-            if (dates.length === 0) {
-              return;
-            }
-            const actionRuntime = createRuntime(paths, env, {
-              allowHistory: true,
-              forceMode: false,
-              ...(dates[0] ? { baselineDate: dates[0] } : {})
-            });
-            try {
-              let hasPartialRefresh = false;
-              const importedDates: string[] = [];
-              for (const selectedDate of dates) {
-                const result = await actionRuntime.app.runDaily({
-                  date: selectedDate,
-                  dryRun: false,
-                  force: false,
-                  debug: false
-                });
-                hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
-                if (!result.partialRefresh) {
-                  importedDates.push(selectedDate);
-                }
-                if (result.ankiSync) {
-                  try {
-                    assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
-                  } catch (error) {
-                    if (!hasPartialRefresh && importedDates.length > 0) {
-                      updateHistoryImportBaselineForDates(actionRuntime.repo, importedDates);
-                    }
-                    throw error;
-                  }
-                }
-              }
-              if (!hasPartialRefresh) {
-                updateHistoryImportBaselineForDates(actionRuntime.repo, dates);
-              }
-            } finally {
-              actionRuntime.close();
-            }
-          },
+          importHistory: async (selectedDates) => importDashboardHistorySelection(paths, env, selectedDates),
           refreshToday: async () => {
             const refreshDate = localCalendarDate();
             interactiveDate = refreshDate;

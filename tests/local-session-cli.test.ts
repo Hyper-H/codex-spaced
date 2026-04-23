@@ -4,14 +4,14 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { executeCli } from "../src/host/cli.js";
+import { executeCli, importDashboardHistorySelection } from "../src/host/cli.js";
 import { generateCards } from "../src/core/cards.js";
 import { extractLearning } from "../src/core/extractor.js";
 import { scheduleNextReview } from "../src/core/scheduler.js";
 import { openDatabase } from "../src/adapters/storage/sqlite/database.js";
 import { normalizeSessionThread } from "../src/adapters/codex-local-source/session-normalizer.js";
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
-import { createRuntime } from "../src/host/runtime.js";
+import { createRuntime, defaultPaths } from "../src/host/runtime.js";
 import { persistLocalSessionBaseline, previewLocalSessionDay, updateHistoryImportBaselineForDates } from "../src/host/local-session.js";
 
 type RuntimeHandle = ReturnType<typeof createRuntime>;
@@ -438,6 +438,58 @@ test("dashboard today hides onboarding after start-from-now has been acknowledge
     });
     repo.setLocalSessionSetupAcknowledged(true);
     db.close();
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { mode: string } | null };
+
+    assert.equal(result.onboarding, null);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("dashboard history import acknowledges onboarding after a successful import", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-history-acknowledged-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "history import should finish onboarding" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Imported history should count as completed setup.\nLearned:\n- Successful history imports should dismiss onboarding.\nReview:\nQ: What should happen after dashboard history import succeeds?\nA: Setup should be acknowledged and the normal Today dashboard should load.\nTags: onboarding, history" }] } })
+      ].join("")
+    );
+
+    await importDashboardHistorySelection(
+      defaultPaths(date, {
+        db: dbPath,
+        "output-dir": outputDir,
+        "sessions-root": sessionsRoot,
+        "archived-sessions-root": archivedRoot
+      }),
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" },
+      [date]
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
 
     const result = await executeCli(
       ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
