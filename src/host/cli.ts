@@ -16,13 +16,13 @@ import { CliExecutionError, serializeCliError } from "./errors.js";
 import { previewDailyPipeline } from "../core/pipeline.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
+import { createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
 import { localCalendarDate } from "../core/time.js";
 import { RecallRepository } from "../core/contracts.js";
 import { startTodayDashboardServer, writeTodayDashboardSnapshot } from "./dashboard/server.js";
 import {
   buildLocalSessionOnboardingData,
   DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS,
-  ensureLocalSessionBaseline,
   enumerateDates,
   persistLocalSessionBaseline,
   previewLocalSessionDay,
@@ -294,7 +294,7 @@ export function acknowledgeDashboardStartFromNow(
   repo: RecallRepository,
   date = localCalendarDate()
 ): void {
-  ensureLocalSessionBaseline(repo, date);
+  repo.setLocalSessionBaseline(createStartFromNowBaseline(date, nowIso()));
   repo.setLocalSessionSetupAcknowledged(true);
 }
 
@@ -371,6 +371,9 @@ export async function refreshDashboardTodaySelection(
     });
     if (actionRuntime.localSessionBaseline !== null && actionRuntime.shouldPersistLocalSessionBaseline()) {
       persistLocalSessionBaseline(actionRuntime.repo, actionRuntime.localSessionBaseline, date);
+    }
+    if (!result.partialRefresh && result.threadsCollected > 0) {
+      actionRuntime.repo.setLocalSessionSetupAcknowledged(true);
     }
     if (result.ankiSync) {
       assertSuccessfulAnkiSync(result.ankiSync, "dashboard refresh today");

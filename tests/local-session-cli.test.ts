@@ -455,11 +455,12 @@ test("dashboard today hides onboarding after start-from-now has been acknowledge
   }
 });
 
-test("dashboard start-from-now preserves an existing same-day cutoff", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-preserve-cutoff-"));
+test("dashboard start-from-now resets an existing same-day cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-reset-cutoff-"));
   const dbPath = join(workspace, "cache", "test.db");
   const date = "2026-04-08";
   const originalCutoff = `${date}T08:30:00.000Z`;
+  const newCutoff = `${date}T14:00:00.000Z`;
   const db = openDatabase(dbPath);
   const repo = new SqliteRepository(db);
 
@@ -471,9 +472,12 @@ test("dashboard start-from-now preserves an existing same-day cutoff", async () 
       setAt: originalCutoff
     });
 
-    acknowledgeDashboardStartFromNow(repo, date);
+    await withMockedNow(newCutoff, async () => {
+      acknowledgeDashboardStartFromNow(repo, date);
+      return Promise.resolve();
+    });
 
-    assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, originalCutoff);
+    assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, newCutoff);
     assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
   } finally {
     db.close();
@@ -2752,16 +2756,18 @@ test("dashboard refresh today persists the cutoff before surfacing sync failures
   const date = "2026-04-10";
 
   try {
-    await writeStableSessionFile(
+    const sessionPath = await writeStableSessionFile(
       sessionsRoot,
       date,
-      `rollout-${date}T09-00-00-019cecd5-ae16-7113-98d3-add9f999dash.jsonl`,
+      `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999dash.jsonl`,
       [
         line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999dash" } }),
-        line({ type: "event_msg", timestamp: `${date}T09:00:00.000Z`, payload: { type: "user_message", message: "dashboard refresh should persist cutoff before sync failure" } }),
+        line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "dashboard refresh should persist cutoff before sync failure" } }),
         line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Resolution: Persist the cutoff before surfacing sync failures.\nLearned:\n- Dashboard refresh should match CLI refresh persistence ordering.\nReview:\nQ: What should happen to the cutoff if sync fails after a successful refresh import?\nA: The cutoff should already be saved.\nTags: refresh, cutoff" }] } })
       ].join("")
     );
+    const stableBeforeRefresh = new Date(`${date}T11:57:00.000Z`);
+    await utimes(sessionPath, stableBeforeRefresh, stableBeforeRefresh);
 
     globalThis.fetch = async (_url, init) => {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };
@@ -2789,6 +2795,7 @@ test("dashboard refresh today persists the cutoff before surfacing sync failures
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
       assert.equal(reopenedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, `${date}T12:00:00.000Z`);
+      assert.equal(reopenedRepo.getLocalSessionSetupAcknowledged(), true);
     } finally {
       reopenedDb.close();
     }
