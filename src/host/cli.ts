@@ -237,8 +237,10 @@ function createPreviewSource(
     return new JsonThreadSource(paths.inputPath);
   }
 
-  const baselineDate = options.baselineDate ?? localCalendarDate();
-  const cutoffCreatedAt = nowIso();
+  const requestedBaselineDate = options.baselineDate ?? localCalendarDate();
+  const today = localCalendarDate();
+  const baselineDate = requestedBaselineDate <= today ? requestedBaselineDate : today;
+  const cutoffCreatedAt = baselineDate < today ? `${baselineDate}T00:00:00.000Z` : nowIso();
   return new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
     archivedSessionsRoot: paths.archivedSessionsRoot,

@@ -2827,6 +2827,7 @@ test("first local-session run daily on a past date imports threads immediately",
       const repo = new SqliteRepository(db);
       assert.equal(result.threads_collected, 1);
       assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, `${date}T00:00:00.000Z`);
       assert.equal(repo.listThreadsByDate(date).length, 1);
     } finally {
       db.close();
