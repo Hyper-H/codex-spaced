@@ -161,6 +161,7 @@ test("dashboard today CLI writes a snapshot html file", async () => {
       cutoffCreatedAt: null,
       setAt: "2026-04-07T00:00:00.000Z"
     });
+    repo.setLocalSessionSetupAcknowledged(true);
 
     globalThis.fetch = buildAnkiFetchStub() as typeof fetch;
     const result = await executeCli(
@@ -251,6 +252,7 @@ test("dashboard today degrades gracefully when Anki is unavailable", async () =>
       cutoffCreatedAt: null,
       setAt: "2026-04-07T00:00:00.000Z"
     });
+    repo.setLocalSessionSetupAcknowledged(true);
 
     const result = await executeCli(
       ["dashboard", "today", "--date", "2026-04-07", "--db", dbPath, "--output-dir", outputDir],

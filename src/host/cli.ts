@@ -339,15 +339,15 @@ export async function importDashboardHistorySelection(
         try {
           assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
         } catch (error) {
-          if (!hasPartialRefresh && importedDates.length > 0) {
+          if (importedDates.length > 0) {
             completeHistoryImportSetup(actionRuntime.repo, importedDates);
           }
           throw error;
         }
       }
     }
-    if (!hasPartialRefresh) {
-      completeHistoryImportSetup(actionRuntime.repo, dates);
+    if (importedDates.length > 0) {
+      completeHistoryImportSetup(actionRuntime.repo, importedDates);
     }
   } finally {
     actionRuntime.close();
@@ -857,7 +857,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           try {
             assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
           } catch (error) {
-            if (!hasPartialRefresh && importedDates.length > 0) {
+            if (importedDates.length > 0) {
               completeHistoryImportSetup(repo, importedDates);
             }
             throw error;
@@ -869,7 +869,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           anki_sync_status: result.ankiSync?.status ?? null
         });
       }
-      if (!hasPartialRefresh && importedDates.length > 0) {
+      if (importedDates.length > 0) {
         completeHistoryImportSetup(repo, importedDates);
       }
       return withDebug({

@@ -533,6 +533,61 @@ test("dashboard history import acknowledges onboarding after a successful import
   }
 });
 
+test("dashboard history import acknowledges completed dates even when another selected day is partial", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-history-partial-ack-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const partialDate = "2026-04-07";
+  const completedDate = "2026-04-08";
+
+  try {
+    const partialDirPath = join(sessionsRoot, partialDate.slice(0, 4), partialDate.slice(5, 7), partialDate.slice(8, 10));
+    await import("node:fs/promises").then(({ mkdir }) => mkdir(partialDirPath, { recursive: true }));
+    await writeFile(
+      join(partialDirPath, "rollout-2026-04-07T09-00-00-019cecd5-ae16-7113-98d3-add9f999partial.jsonl"),
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999partial" } }),
+        line({ type: "event_msg", timestamp: "2026-04-07T09:00:00.000Z", payload: { type: "user_message", message: "partial dashboard import" } })
+      ].join(""),
+      "utf8"
+    );
+    await writeStableSessionFile(
+      sessionsRoot,
+      completedDate,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999done.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999done" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "completed dashboard import" } })
+      ].join("")
+    );
+
+    await importDashboardHistorySelection(
+      defaultPaths(partialDate, {
+        db: dbPath,
+        "output-dir": outputDir,
+        "sessions-root": sessionsRoot,
+        "archived-sessions-root": archivedRoot
+      }),
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" },
+      [partialDate, completedDate]
+    );
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, completedDate);
+      assert.equal(repo.listThreadsByDate(completedDate).length, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard today hides onboarding after a successful CLI run daily import", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-run-daily-acknowledged-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -629,7 +684,7 @@ test("dashboard today shows onboarding when legacy learning data exists without 
   }
 });
 
-test("run daily preserves legacy imported threads while initializing the first local-session cutoff", async () => {
+test("run daily preserves legacy imported threads without initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -661,7 +716,49 @@ test("run daily preserves legacy imported threads while initializing the first l
         const reopenedRepo = new SqliteRepository(reopenedDb);
         assert.equal(result.threads_collected, 0);
         assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
-        assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      } finally {
+        reopenedDb.close();
+      }
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("collect preserves legacy imported threads without initializing the first local-session cutoff", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-collect-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: "2026-04-08T09:00:00.000Z",
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const result = await executeCli(
+        ["collect", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as Array<{ thread_id: string }>;
+
+      const reopenedDb = openDatabase(dbPath);
+      try {
+        const reopenedRepo = new SqliteRepository(reopenedDb);
+        assert.equal(result.length, 0);
+        assert.equal(reopenedRepo.listThreadsByDate(date).length, 1);
+        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
       } finally {
         reopenedDb.close();
       }
@@ -1248,7 +1345,7 @@ test("refresh today respects the stored same-day start-from-now cutoff", async (
   }
 });
 
-test("refresh today initializes the first local-session cutoff on migrated databases", async () => {
+test("refresh today does not initialize the first local-session cutoff on migrated databases without local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-refresh-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1277,7 +1374,7 @@ test("refresh today initializes the first local-session cutoff on migrated datab
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
-      assert.equal(reopenedRepo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
     } finally {
       reopenedDb.close();
     }
@@ -1286,7 +1383,7 @@ test("refresh today initializes the first local-session cutoff on migrated datab
   }
 });
 
-test("a migrated same-day cutoff persists before the first local session appears", async () => {
+test("dashboard start-from-now sets a fresh cutoff after a migrated same-day run without local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-same-day-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1318,22 +1415,15 @@ test("a migrated same-day cutoff persists before the first local session appears
     });
 
     await withMockedNow(`${date}T14:00:00.000Z`, async () => {
-      await writeStableSessionFile(
-        sessionsRoot,
-        date,
-        `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
-        [
-          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
-          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "same-day local session after first migrated run" } })
-        ].join("")
-      );
-
-      const result = await executeCli(
-        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-      ) as { threads_collected: number };
-
-      assert.equal(result.threads_collected, 1);
+      const reopenedDb = openDatabase(dbPath);
+      try {
+        const reopenedRepo = new SqliteRepository(reopenedDb);
+        assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+        acknowledgeDashboardStartFromNow(reopenedRepo, date);
+        assert.equal(reopenedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, `${date}T14:00:00.000Z`);
+      } finally {
+        reopenedDb.close();
+      }
     });
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -2107,7 +2197,7 @@ test("import local does not clear the same-day cutoff when no local sessions are
   }
 });
 
-test("import history does not advance the baseline when any selected day is partial", async () => {
+test("import history acknowledges completed dates even when another selected day is partial", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-partial-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2151,7 +2241,9 @@ test("import history does not advance the baseline when any selected day is part
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionBaseline(), null);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, "2026-04-08");
+      assert.equal(repo.listThreadsByDate("2026-04-08").length, 1);
     } finally {
       db.close();
     }

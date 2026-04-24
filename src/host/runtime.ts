@@ -75,10 +75,9 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.hasNonLocalThreads()
   ) {
     let shouldPersistBaseline = false;
-    const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[], date: string) => {
+    const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[]) => {
       const hasRealLocalRecord = records.some((record) => record.thread.source === "codex-local-session");
-      const hasDeferredLocalRecord = records.some((record) => record.thread.source === "codex-local-session-placeholder");
-      return hasRealLocalRecord || (date === localCalendarDate() && !hasDeferredLocalRecord);
+      return hasRealLocalRecord;
     };
     const dedupeMergedThreads = (threads: Array<{ thread: import("../core/domain.js").Thread }>) => {
       const ordered: Array<{ thread: import("../core/domain.js").Thread }> = [];
@@ -124,7 +123,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
               .sort((left, right) => left.thread.createdAt.localeCompare(right.thread.createdAt) || left.thread.threadId.localeCompare(right.thread.threadId));
           if (typeof limit === "number" && options.forceMode === true) {
             const localRecords = await localSource.collectRecordsByDate(date, limit);
-            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
+            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords);
             return sortMergedRecords([...legacyRecords, ...localRecords]);
           }
           if (typeof limit === "number") {
@@ -134,21 +133,21 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
               previewLocalRecords.filter((record) => record.thread.source === "codex-local-session-placeholder").length
             );
             if (parseBudget === 0) {
-              shouldPersistBaseline = shouldPersistFromLocalRecords(previewLocalRecords, date);
+              shouldPersistBaseline = shouldPersistFromLocalRecords(previewLocalRecords);
               return sortMergedRecords([...legacyRecords, ...previewLocalRecords]);
             }
             const localRecords = await localSource.collectRecordsByDate(date, parseBudget);
-            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
+            shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords);
             return sortMergedRecords([...legacyRecords, ...localRecords]);
           }
           const localRecords = await localSource.collectRecordsByDate(date, limit);
-          shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords, date);
+          shouldPersistBaseline = shouldPersistFromLocalRecords(localRecords);
           return sortMergedRecords([...legacyRecords, ...localRecords]);
         },
         collectByDate: async (date: string, limit?: number) => {
           const legacyThreads = buildLegacyRecords(date).map((record) => record.thread);
           const localThreads = await localSource.collectByDate(date, limit);
-          shouldPersistBaseline = localThreads.length > 0 || date === localCalendarDate();
+          shouldPersistBaseline = localThreads.some((thread) => thread.source === "codex-local-session");
           const merged = dedupeMergedThreads([...legacyThreads.map((thread) => ({ thread })), ...localThreads.map((thread) => ({ thread }))]).map((entry) => entry.thread);
           const seen = new Set<string>();
           return merged
