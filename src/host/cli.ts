@@ -311,10 +311,7 @@ function completeHistoryImportSetup(
 }
 
 function isCompletedLocalSessionImport(repo: RecallRepository, date: string, result: DailyRunResult): boolean {
-  return !result.partialRefresh && (
-    result.threadsCollected > 0 ||
-    repo.listLocalSessionImportStatesByDate(date).length > 0
-  );
+  return !result.partialRefresh && repo.listLocalSessionImportStatesByDate(date).length > 0;
 }
 
 export async function importDashboardHistorySelection(
@@ -914,7 +911,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       if (runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(runtime.repo, runtime.localSessionBaseline, date);
       }
-      if (!paths.useJsonInput && !result.partialRefresh && result.threadsCollected > 0) {
+      if (!paths.useJsonInput && isCompletedLocalSessionImport(runtime.repo, date, result)) {
         runtime.repo.setLocalSessionSetupAcknowledged(true);
       }
       if (result.ankiSync) {

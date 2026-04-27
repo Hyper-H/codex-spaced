@@ -366,15 +366,14 @@ export async function buildLocalSessionOnboardingData(
       archivedSessionsDetected = true;
     }
     try {
-      const threadCount = (await estimationSource.collectRecordsByDate(date))
-        .filter((record) => record.thread.source === "codex-local-session" && record.isCachedReuse !== true)
-        .length;
+      const preview = await previewDailyPipeline(estimationSource, { date });
+      const threadCount = preview.threads.length;
       if (threadCount > 0) {
         historyDays.push({
           date,
           threadCount,
-          estimatedLearningPoints: threadCount,
-          estimatedCards: threadCount
+          estimatedLearningPoints: preview.extractions.length,
+          estimatedCards: preview.cards.length
         });
         if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
           break;

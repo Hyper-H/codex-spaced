@@ -1345,6 +1345,37 @@ test("dashboard onboarding day estimates count persisted touched cards", async (
   }
 });
 
+test("dashboard onboarding day estimates use preview card counts", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-preview-estimate-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999zeroc.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999zeroc" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "thanks" } })
+      ].join("")
+    );
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ thread_count: number; estimated_cards: number }> } | null };
+
+    assert.equal(result.onboarding?.history_days[0]?.thread_count, 1);
+    assert.equal(result.onboarding?.history_days[0]?.estimated_cards, 0);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding skips corrupted history days instead of failing the page", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-corrupt-day-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1570,6 +1601,7 @@ test("refresh today does not initialize the first local-session cutoff on migrat
       const reopenedRepo = new SqliteRepository(reopenedDb);
       assert.equal(result.threads_collected, 1);
       assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionSetupAcknowledged(), false);
     } finally {
       reopenedDb.close();
     }
@@ -2400,6 +2432,51 @@ test("import local completes setup when the day was already collected", async ()
       assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
     } finally {
       db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("forced legacy-only imports do not complete local-session setup", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-legacy-force-no-setup-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+  const db = openDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+
+  try {
+    repo.upsertThreads([{
+      threadId: "legacy-thread",
+      title: "Legacy imported thread",
+      createdAt: `${date}T09:00:00.000Z`,
+      date,
+      source: "codex-export",
+      messages: [{ role: "user", content: "legacy JSON import" }]
+    }]);
+    db.close();
+
+    const localResult = await executeCli(
+      ["import", "local", "--date", date, "--force", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number };
+    const historyResult = await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--force", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { days: Array<{ threads_collected: number }> };
+
+    const reopenedDb = openDatabase(dbPath);
+    try {
+      const reopenedRepo = new SqliteRepository(reopenedDb);
+      assert.equal(localResult.threads_collected, 1);
+      assert.equal(historyResult.days[0]?.threads_collected, 1);
+      assert.equal(reopenedRepo.listLocalSessionImportStatesByDate(date).length, 0);
+      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionSetupAcknowledged(), false);
+    } finally {
+      reopenedDb.close();
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });
