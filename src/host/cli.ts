@@ -777,7 +777,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "run daily") {
       stage = "run daily";
       const result = await app.runDaily(pipelineOptions);
-      if (!paths.useJsonInput && runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
+      if (!paths.useJsonInput && !result.partialRefresh && runtime.localSessionBaseline !== null && runtime.shouldPersistLocalSessionBaseline()) {
         persistLocalSessionBaseline(repo, runtime.localSessionBaseline, date);
       }
       if (!paths.useJsonInput && !result.partialRefresh && result.threadsCollected > 0) {

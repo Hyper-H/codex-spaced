@@ -2673,6 +2673,63 @@ test("placeholder-only local-session run daily does not initialize the baseline"
   }
 });
 
+test("partial first local-session run daily does not initialize the baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-daily-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+
+  try {
+    await withMockedNow(localWallClockIso(date, 12), async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        date,
+        `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999stable.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999stable" } }),
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "stable same-day session can import now" } }),
+          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Learned:\n- Do not persist setup cutoff while another local session is deferred." }] } })
+        ].join("")
+      );
+      const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+      await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+      const deferredPath = join(dirPath, `rollout-${date}T14-00-00-019cecd5-ae16-7113-98d3-add9f999defer.jsonl`);
+      await writeFile(
+        deferredPath,
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999defer" } }),
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 14), payload: { type: "user_message", message: "deferred same-day session must remain importable later" } })
+        ].join(""),
+        "utf8"
+      );
+      await utimes(deferredPath, new Date(Date.now()), new Date(Date.now()));
+
+      const result = await executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+      assert.equal(result.threads_collected, 1);
+      assert.equal(result.partial_refresh, true);
+      assert.equal(result.remaining_thread_count, 1);
+    });
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
+      assert.equal(repo.listThreadsByDate(date).length, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("collect persists the first local-session cutoff on a fresh database", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-collect-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
