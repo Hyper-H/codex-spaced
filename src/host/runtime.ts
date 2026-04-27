@@ -55,6 +55,13 @@ function resolveLocalSessionBaseline(
   return createStartFromNowBaseline(baselineDate);
 }
 
+function shouldPersistFromLocalRecords(records: LocalSessionThreadRecord[]) {
+  return records.some((record) =>
+    record.thread.source === "codex-local-session" ||
+    record.thread.source === "codex-local-session-placeholder"
+  );
+}
+
 function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options: RuntimeSourceOptions = {}) {
   if (paths.useJsonInput) {
     return {
@@ -77,10 +84,6 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     repo.hasNonLocalThreads()
   ) {
     let shouldPersistBaseline = false;
-    const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[]) => {
-      const hasRealLocalRecord = records.some((record) => record.thread.source === "codex-local-session");
-      return hasRealLocalRecord;
-    };
     const dedupeMergedThreads = (threads: Array<{ thread: import("../core/domain.js").Thread }>) => {
       const ordered: Array<{ thread: import("../core/domain.js").Thread }> = [];
       const indexByThreadId = new Map<string, number>();
@@ -168,8 +171,6 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     };
   }
   let shouldPersistBaseline = false;
-  const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[]) =>
-    records.some((record) => record.thread.source === "codex-local-session");
   return {
     source: {
       collectRecordsByDate: async (date: string, limit?: number) => {

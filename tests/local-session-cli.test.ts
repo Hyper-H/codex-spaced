@@ -1832,7 +1832,7 @@ test("refresh today keeps a real migrated thread when the local copy is deferred
   }
 });
 
-test("refresh today does not persist the first cutoff from placeholder-only scans", async () => {
+test("refresh today persists the first cutoff from placeholder-only scans", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-placeholder-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1860,7 +1860,7 @@ test("refresh today does not persist the first cutoff from placeholder-only scan
         join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
         [
           line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
-          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should preserve the first cutoff" } })
         ].join(""),
         "utf8"
       );
@@ -1877,7 +1877,8 @@ test("refresh today does not persist the first cutoff from placeholder-only scan
     const reopenedDb = openDatabase(dbPath);
     try {
       const reopenedRepo = new SqliteRepository(reopenedDb);
-      assert.equal(reopenedRepo.getLocalSessionBaseline(), null);
+      assert.equal(reopenedRepo.getLocalSessionBaseline()?.cutoffCreatedAt, localWallClockIso(date, 12));
+      assert.equal(reopenedRepo.getLocalSessionSetupAcknowledged(), false);
     } finally {
       reopenedDb.close();
     }
@@ -2764,7 +2765,7 @@ test("malformed local-session run daily does not initialize the baseline", async
   }
 });
 
-test("placeholder-only local-session run daily does not initialize the baseline", async () => {
+test("placeholder-only local-session run daily persists the first cutoff without setup acknowledgement", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-placeholder-daily-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2780,7 +2781,7 @@ test("placeholder-only local-session run daily does not initialize the baseline"
         join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
         [
           line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
-          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should preserve the first cutoff" } })
         ].join(""),
         "utf8"
       );
@@ -2797,7 +2798,8 @@ test("placeholder-only local-session run daily does not initialize the baseline"
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionBaseline(), null);
+      assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, localWallClockIso(date, 12));
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
     } finally {
       db.close();
     }
@@ -2806,7 +2808,7 @@ test("placeholder-only local-session run daily does not initialize the baseline"
   }
 });
 
-test("partial first local-session run daily does not initialize the baseline", async () => {
+test("partial first local-session run daily persists the cutoff without setup acknowledgement", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-partial-daily-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2823,7 +2825,7 @@ test("partial first local-session run daily does not initialize the baseline", a
         [
           line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999stable" } }),
           line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "stable same-day session can import now" } }),
-          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Learned:\n- Do not persist setup cutoff while another local session is deferred." }] } })
+          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Learned:\n- Persist the setup cutoff while another local session is deferred." }] } })
         ].join("")
       );
       const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
@@ -2852,7 +2854,7 @@ test("partial first local-session run daily does not initialize the baseline", a
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionBaseline(), null);
+      assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, localWallClockIso(date, 12));
       assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
       assert.equal(repo.listThreadsByDate(date).length, 1);
     } finally {
