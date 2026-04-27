@@ -35,11 +35,22 @@ async function writeStableSessionFile(root: string, date: string, name: string, 
   return filePath;
 }
 
+function localWallClockIso(date: string, hour: number, minute = 0, second = 0): string {
+  const [year, month, day] = date.split("-").map((part) => Number.parseInt(part, 10));
+  return new Date(year ?? 0, (month ?? 1) - 1, day ?? 1, hour, minute, second).toISOString();
+}
+
 async function withMockedNow<T>(iso: string, run: () => Promise<T>): Promise<T> {
   const RealDate = Date;
   class FakeDate extends RealDate {
-    constructor(value?: string | number | Date) {
-      super(value ?? iso);
+    constructor(value?: string | number | Date, month?: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number) {
+      if (arguments.length === 0) {
+        super(iso);
+      } else if (arguments.length === 1) {
+        super(value ?? iso);
+      } else {
+        super(value as number, month ?? 0, date ?? 1, hours ?? 0, minutes ?? 0, seconds ?? 0, ms ?? 0);
+      }
     }
 
     static override now(): number {
@@ -1445,7 +1456,7 @@ test("dashboard start-from-now sets a fresh cutoff after a migrated same-day run
   }
 });
 
-test("refresh today with a legacy-first limited batch defers later malformed local sessions", async () => {
+test("refresh today with a legacy-first limited batch skips later malformed local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-legacy-first-limit-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1480,8 +1491,8 @@ test("refresh today with a legacy-first limited batch defers later malformed loc
       ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
 
       assert.equal(result.threads_collected, 1);
-      assert.equal(result.partial_refresh, true);
-      assert.equal(result.remaining_thread_count, 1);
+      assert.equal(result.partial_refresh, false);
+      assert.equal(result.remaining_thread_count, 0);
     });
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -1673,14 +1684,14 @@ test("refresh today does not persist the first cutoff from placeholder-only scan
     }]);
     db.close();
 
-    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+    await withMockedNow(localWallClockIso(date, 12), async () => {
       const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
       await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
       await writeFile(
         join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
         [
           line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
-          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
         ].join(""),
         "utf8"
       );
@@ -2093,7 +2104,7 @@ test("previewLocalSessionDay reports zero incremental estimates for previously i
   }
 });
 
-test("import local dry-run reuses cached import state for unchanged corrupted files", async () => {
+test("import local dry-run skips unchanged corrupted files without failing", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-dry-run-cached-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2124,13 +2135,14 @@ test("import local dry-run reuses cached import state for unchanged corrupted fi
     await writeFile(sessionPath, corruptedContents, "utf8");
     await utimes(sessionPath, new Date(originalStats.mtimeMs), new Date(originalStats.mtimeMs));
 
-    await assert.rejects(
-      () => executeCli(
-        ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-      ),
-      /Invalid JSONL event/
-    );
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.partial_refresh, false);
+    assert.equal(result.remaining_thread_count, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -2454,7 +2466,7 @@ test("run daily JSON fallback does not initialize the local-session baseline", a
   }
 });
 
-test("failed local-session run daily does not initialize the baseline", async () => {
+test("malformed local-session run daily does not initialize the baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-daily-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2469,12 +2481,14 @@ test("failed local-session run daily does not initialize the baseline", async ()
       "{ bad json }\n"
     );
 
-    await assert.rejects(
-      () => executeCli(
-        ["run", "daily", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-      )
-    );
+    const result = await executeCli(
+      ["run", "daily", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.partial_refresh, false);
+    assert.equal(result.remaining_thread_count, 0);
 
     const db = openDatabase(dbPath);
     try {
@@ -2497,14 +2511,14 @@ test("placeholder-only local-session run daily does not initialize the baseline"
   const date = "2026-04-10";
 
   try {
-    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+    await withMockedNow(localWallClockIso(date, 12), async () => {
       const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
       await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
       await writeFile(
         join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
         [
           line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
-          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+          line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
         ].join(""),
         "utf8"
       );
@@ -2566,7 +2580,7 @@ test("collect persists the first local-session cutoff on a fresh database", asyn
   }
 });
 
-test("failed refresh today due to parse errors does not initialize the baseline", async () => {
+test("malformed refresh today does not initialize the baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-refresh-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2581,12 +2595,14 @@ test("failed refresh today due to parse errors does not initialize the baseline"
       "{ bad json }\n"
     );
 
-    await assert.rejects(
-      () => executeCli(
-        ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
-        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
-      )
-    );
+    const result = await executeCli(
+      ["refresh", "today", "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.partial_refresh, false);
+    assert.equal(result.remaining_thread_count, 0);
 
     const db = openDatabase(dbPath);
     try {

@@ -23,6 +23,11 @@ async function writeSessionFile(root: string, date: string, name: string, conten
   return filePath;
 }
 
+function localWallClockIso(date: string, hour: number, minute = 0, second = 0): string {
+  const [year, month, day] = date.split("-").map((part) => Number.parseInt(part, 10));
+  return new Date(year ?? 0, (month ?? 1) - 1, day ?? 1, hour, minute, second).toISOString();
+}
+
 test("normalizeSessionThread keeps only user and assistant transcript content", () => {
   const thread = normalizeSessionThread("rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl", "2026-04-08", [
     { type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } },
@@ -107,6 +112,38 @@ test("LocalSessionThreadSource collects stable local session threads by date", a
     assert.equal(threads[0]?.title, "Explain the config.");
     assert.equal(threads[0]?.createdAt, "2026-04-08T09:00:00.000Z");
     assert.equal(threads[0]?.source, "codex-local-session");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("LocalSessionThreadSource skips malformed stable files without dropping valid sessions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-source-malformed-skip-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999bad.jsonl",
+      "{ bad json }\n"
+    );
+    await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T10-00-00-019cecd5-ae16-7113-98d3-add9f999good.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999good" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T10:00:00.000Z", payload: { type: "user_message", message: "valid session survives" } })
+      ].join("")
+    );
+
+    const source = new LocalSessionThreadSource({ sessionsRoot });
+    const threads = await source.collectByDate(date);
+
+    assert.deepEqual(threads.map((thread) => thread.threadId), ["019cecd5-ae16-7113-98d3-add9f999good"]);
+    assert.equal(threads[0]?.messages[0]?.content, "valid session survives");
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -523,7 +560,7 @@ test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff
       "rollout-2026-04-08T13-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
       [
         line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
-        line({ type: "event_msg", timestamp: "2026-04-08T13:00:00.000Z", payload: { type: "user_message", message: "first new same-day session" } })
+        line({ type: "event_msg", timestamp: localWallClockIso(date, 13), payload: { type: "user_message", message: "first new same-day session" } })
       ].join("")
     );
     await writeSessionFile(
@@ -532,17 +569,18 @@ test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff
       "rollout-2026-04-08T14-00-00-019cecd5-ae16-7113-98d3-add9f999a47b.jsonl",
       [
         line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47b" } }),
-        line({ type: "event_msg", timestamp: "2026-04-08T14:00:00.000Z", payload: { type: "user_message", message: "deferred new same-day session" } })
+        line({ type: "event_msg", timestamp: localWallClockIso(date, 14), payload: { type: "user_message", message: "deferred new same-day session" } })
       ].join("")
     );
+    const cutoffCreatedAt = localWallClockIso(date, 12);
 
     const source = new LocalSessionThreadSource({
       sessionsRoot,
       baseline: {
         mode: "start_from_now",
         effectiveFrom: date,
-        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
-        setAt: "2026-04-08T12:00:00.000Z"
+        cutoffCreatedAt,
+        setAt: cutoffCreatedAt
       }
     });
     const records = await source.collectRecordsByDate(date, 1);
@@ -552,6 +590,7 @@ test("LocalSessionThreadSource keeps deferred same-day sessions after the cutoff
       "019cecd5-ae16-7113-98d3-add9f999a47a",
       "019cecd5-ae16-7113-98d3-add9f999a47b"
     ]);
+    assert.equal(records[1]?.thread.createdAt, localWallClockIso(date, 14));
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -573,14 +612,15 @@ test("LocalSessionThreadSource collectByDate omits placeholder-only deferred ses
       ].join(""),
       "utf8"
     );
+    const cutoffCreatedAt = localWallClockIso(date, 12);
 
     const source = new LocalSessionThreadSource({
       sessionsRoot,
       baseline: {
         mode: "start_from_now",
         effectiveFrom: date,
-        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
-        setAt: "2026-04-08T12:00:00.000Z"
+        cutoffCreatedAt,
+        setAt: cutoffCreatedAt
       }
     });
     const threads = await source.collectByDate(date);
@@ -607,14 +647,15 @@ test("LocalSessionThreadSource excludes unstable same-day files that predate the
       ].join(""),
       "utf8"
     );
+    const cutoffCreatedAt = localWallClockIso(date, 12);
 
     const source = new LocalSessionThreadSource({
       sessionsRoot,
       baseline: {
         mode: "start_from_now",
         effectiveFrom: date,
-        cutoffCreatedAt: "2026-04-08T12:00:00.000Z",
-        setAt: "2026-04-08T12:00:00.000Z"
+        cutoffCreatedAt,
+        setAt: cutoffCreatedAt
       }
     });
     const records = await source.collectRecordsByDate(date);

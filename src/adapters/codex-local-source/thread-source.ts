@@ -1,5 +1,6 @@
 import { LocalSessionThreadRecord, ThreadSource, ThreadSourceWithRecords } from "../../core/contracts.js";
 import { LocalSessionBaseline, LocalSessionImportState, Thread, assertValidDate } from "../../core/domain.js";
+import type { SessionFileContents } from "./session-reader.js";
 import { localCalendarDate } from "../../core/time.js";
 import { DiscoveryOptions, discoverSessionFilesByDate } from "./session-discovery.js";
 import { isStableSessionFile } from "./file-stability.js";
@@ -68,8 +69,8 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
     const filename = file.sessionPath.replaceAll("\\", "/").split("/").pop() ?? "";
     const timestampMatch = filename.match(/^rollout-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-/);
     const placeholderCreatedAt = timestampMatch
-      ? `${timestampMatch[1]}T${timestampMatch[2]}:${timestampMatch[3]}:${timestampMatch[4]}.000Z`
-      : `${file.date}T00:00:00.000Z`;
+      ? this.localFilenameTimestampToIso(timestampMatch[1]!, timestampMatch[2]!, timestampMatch[3]!, timestampMatch[4]!)
+      : this.localFilenameTimestampToIso(file.date, "00", "00", "00");
     return {
       threadId,
       title: cachedThread?.title ?? threadId,
@@ -78,6 +79,19 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       messages: [],
       source: "codex-local-session-placeholder"
     };
+  }
+
+  private localFilenameTimestampToIso(date: string, hour: string, minute: string, second: string): string {
+    const [year, month, day] = date.split("-").map((part) => Number.parseInt(part, 10));
+    const localDate = new Date(
+      year ?? 0,
+      (month ?? 1) - 1,
+      day ?? 1,
+      Number.parseInt(hour, 10),
+      Number.parseInt(minute, 10),
+      Number.parseInt(second, 10)
+    );
+    return Number.isNaN(localDate.getTime()) ? `${date}T00:00:00.000Z` : localDate.toISOString();
   }
 
   private deriveThreadIdFromPath(sessionPath: string): string {
@@ -113,6 +127,14 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       ordered[existingIndex] = this.choosePreferredRecord(ordered[existingIndex]!, record);
     }
     return ordered;
+  }
+
+  private async readSessionFileOrNull(sessionPath: string): Promise<SessionFileContents | null> {
+    try {
+      return await readSessionFile(sessionPath);
+    } catch {
+      return null;
+    }
   }
 
   async collectByDate(date: string, limit?: number): Promise<Thread[]> {
@@ -206,7 +228,10 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         knownState.fileMtimeMs === file.stats.mtimeMs
       ) {
         if (cachedThread) {
-          const sessionFile = await readSessionFile(file.sessionPath);
+          const sessionFile = await this.readSessionFileOrNull(file.sessionPath);
+          if (!sessionFile) {
+            continue;
+          }
           if (sessionFile.contentHash !== knownState.contentHash) {
             const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
             if (!thread) {
@@ -258,7 +283,10 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         } satisfies LocalSessionThreadRecord);
         continue;
       }
-      const sessionFile = await readSessionFile(file.sessionPath);
+      const sessionFile = await this.readSessionFileOrNull(file.sessionPath);
+      if (!sessionFile) {
+        continue;
+      }
       const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
       if (!thread) {
         continue;
