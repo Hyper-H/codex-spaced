@@ -18,12 +18,14 @@ export interface LocalSessionSourceOptions extends DiscoveryOptions {
   loadCachedThreadsByDate?: (date: string) => Thread[];
 }
 
+type DiscoveredSessionFile = Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number];
+
 export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   constructor(private readonly options: LocalSessionSourceOptions) {}
 
   private choosePreferredFile(
-    current: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
-    candidate: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number]
+    current: DiscoveredSessionFile,
+    candidate: DiscoveredSessionFile
   ) {
     const currentStable = isStableSessionFile(current.stats, this.options);
     const candidateStable = isStableSessionFile(candidate.stats, this.options);
@@ -61,7 +63,7 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
   }
 
   private deferredPlaceholderThread(
-    file: Awaited<ReturnType<typeof discoverSessionFilesByDate>>[number],
+    file: DiscoveredSessionFile,
     knownState?: LocalSessionImportState,
     cachedThread?: Thread | null
   ): Thread {
@@ -78,6 +80,41 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       date: file.date,
       messages: [],
       source: "codex-local-session-placeholder"
+    };
+  }
+
+  private knownFallbackRecord(
+    file: DiscoveredSessionFile,
+    knownState: LocalSessionImportState,
+    cachedThread?: Thread | null
+  ): LocalSessionThreadRecord | null {
+    if (cachedThread) {
+      if (!this.shouldIncludeThread(cachedThread)) {
+        return null;
+      }
+      return {
+        thread: cachedThread,
+        sessionId: knownState.sessionId,
+        rootKind: file.rootKind,
+        sessionPath: file.sessionPath,
+        fileSize: file.stats.size,
+        fileMtimeMs: file.stats.mtimeMs,
+        contentHash: knownState.contentHash,
+        isCachedReuse: true
+      };
+    }
+    const deferredThread = this.deferredPlaceholderThread(file, knownState, cachedThread);
+    if (!this.shouldIncludeThread(deferredThread)) {
+      return null;
+    }
+    return {
+      thread: deferredThread,
+      sessionId: knownState.sessionId,
+      rootKind: file.rootKind,
+      sessionPath: file.sessionPath,
+      fileSize: file.stats.size,
+      fileMtimeMs: file.stats.mtimeMs,
+      contentHash: knownState.contentHash
     };
   }
 
@@ -230,24 +267,19 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
         if (cachedThread) {
           const sessionFile = await this.readSessionFileOrNull(file.sessionPath);
           if (!sessionFile) {
-            if (!this.shouldIncludeThread(cachedThread)) {
-              continue;
+            const fallbackRecord = this.knownFallbackRecord(file, knownState, cachedThread);
+            if (fallbackRecord) {
+              records.push(fallbackRecord);
             }
-            records.push({
-              thread: cachedThread,
-              sessionId: knownState.sessionId,
-              rootKind: file.rootKind,
-              sessionPath: file.sessionPath,
-              fileSize: file.stats.size,
-              fileMtimeMs: file.stats.mtimeMs,
-              contentHash: knownState.contentHash,
-              isCachedReuse: true
-            } satisfies LocalSessionThreadRecord);
             continue;
           }
           if (sessionFile.contentHash !== knownState.contentHash) {
             const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
             if (!thread) {
+              const fallbackRecord = this.knownFallbackRecord(file, knownState, cachedThread);
+              if (fallbackRecord) {
+                records.push(fallbackRecord);
+              }
               continue;
             }
             if (!this.shouldIncludeThread(thread)) {
@@ -298,10 +330,22 @@ export class LocalSessionThreadSource implements ThreadSourceWithRecords {
       }
       const sessionFile = await this.readSessionFileOrNull(file.sessionPath);
       if (!sessionFile) {
+        if (knownState) {
+          const fallbackRecord = this.knownFallbackRecord(file, knownState, cachedThread);
+          if (fallbackRecord) {
+            records.push(fallbackRecord);
+          }
+        }
         continue;
       }
       const thread = normalizeSessionThread(file.sessionPath, file.date, sessionFile.events);
       if (!thread) {
+        if (knownState) {
+          const fallbackRecord = this.knownFallbackRecord(file, knownState, cachedThread);
+          if (fallbackRecord) {
+            records.push(fallbackRecord);
+          }
+        }
         continue;
       }
       if (!this.shouldIncludeThread(thread)) {

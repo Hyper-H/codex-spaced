@@ -32,7 +32,7 @@ function renderOnboardingPanel(
   const historyControls = onboarding.historyDays.length === 0
     ? `<p class="empty">No stable history days are available yet.</p>`
     : `<form method="GET" action="/" class="selection-form">
-        <div class="card-grid">${onboarding.historyDays.slice(0, 7).map((day) => `
+        <div class="card-grid">${onboarding.historyDays.map((day) => `
           <label class="card selectable">
             <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
             <p class="eyebrow">${escapeHtml(day.date)}</p>

@@ -18,6 +18,7 @@ import { normalizeSessionThread } from "../src/adapters/codex-local-source/sessi
 import { SqliteRepository } from "../src/adapters/storage/sqlite/repository.js";
 import { createRuntime, defaultPaths } from "../src/host/runtime.js";
 import { persistLocalSessionBaseline, previewLocalSessionDay, updateHistoryImportBaselineForDates } from "../src/host/local-session.js";
+import { renderTodayDashboardPage } from "../src/ui/today/render.js";
 
 type RuntimeHandle = ReturnType<typeof createRuntime>;
 
@@ -684,6 +685,19 @@ test("dashboard today preserves legacy learning data view without a local-sessio
         line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Keep the existing learning dashboard visible after upgrade." }] } })
       ].join("")
     );
+    for (const historyDate of ["2026-04-07", "2026-04-06", "2026-04-05", "2026-04-04", "2026-04-03", "2026-04-02", "2026-04-01"]) {
+      const suffix = historyDate.slice(-2);
+      await writeStableSessionFile(
+        sessionsRoot,
+        historyDate,
+        `rollout-${historyDate}T09-00-00-019cecd5-ae16-7113-98d3-add9f999a4${suffix}.jsonl`,
+        [
+          line({ type: "session_meta", payload: { id: `019cecd5-ae16-7113-98d3-add9f999a4${suffix}` } }),
+          line({ type: "event_msg", timestamp: `${historyDate}T09:00:00.000Z`, payload: { type: "user_message", message: `History import candidate ${historyDate}` } }),
+          line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Older history remains selectable from the side panel." }] } })
+        ].join("")
+      );
+    }
 
     const result = await executeCli(
       ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
@@ -696,6 +710,52 @@ test("dashboard today preserves legacy learning data view without a local-sessio
     assert.match(html, /Codex Recall Today/);
     assert.match(html, /Local Session Setup/);
     assert.match(html, /Daily Learning Log - 2026-04-08/);
+    const interactiveHtml = renderTodayDashboardPage({
+      date,
+      summary: {
+        date,
+        title: `Daily Learning Log - ${date}`,
+        summary: "Legacy JSON-based learning data exists.",
+        topics: ["migration"],
+        keyLearnings: ["Need to choose a local-session baseline."],
+        problemsSolved: [],
+        weakPoints: [],
+        reviewSuggestions: [],
+        threadsCount: 1,
+        generatedAt: `${date}T00:00:00.000Z`
+      },
+      newCards: [],
+      reminder: {
+        date,
+        dueCount: 0,
+        topics: [],
+        dueCards: [],
+        openInAnkiUrl: "anki://x-callback-url/browse",
+        generatedAt: `${date}T00:00:00.000Z`
+      },
+      onboarding: {
+        mode: "local_session_onboarding",
+        baseline: null,
+        sessionsDetected: true,
+        archivedSessionsDetected: false,
+        ankiAvailable: false,
+        historyDays: [date, "2026-04-07", "2026-04-06", "2026-04-05", "2026-04-04", "2026-04-03", "2026-04-02", "2026-04-01"]
+          .map((historyDate) => ({
+            date: historyDate,
+            threadCount: 1,
+            estimatedLearningPoints: 1,
+            estimatedCards: 1
+          })),
+        selectedDates: [],
+        preview: null,
+        startFromNowDate: date,
+        historyImportCommand: "npm run cli -- import history",
+        refreshTodayCommand: "npm run cli -- refresh today",
+        dashboardServeCommand: "npm run cli -- dashboard today --serve"
+      },
+      generatedAt: `${date}T00:00:00.000Z`
+    });
+    assert.match(interactiveHtml, /value="2026-04-01"/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
