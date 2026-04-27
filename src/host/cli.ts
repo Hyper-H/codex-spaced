@@ -368,7 +368,7 @@ export async function refreshDashboardTodaySelection(
   env: NodeJS.ProcessEnv,
   date = localCalendarDate()
 ) {
-  const actionRuntime = createRuntime(paths, env, { baselineDate: date, forceMode: true });
+  const actionRuntime = createRuntime(paths, env, { baselineDate: date, forceMode: true, persistEmptyBaseline: true });
   try {
     const result = await actionRuntime.app.runDaily({
       date,
@@ -597,7 +597,8 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     runtime = createRuntime(paths, env, {
       allowHistory: isHistoryCommand || command === "import local",
       baselineDate: date,
-      forceMode: command === "refresh today" || pipelineOptions.force === true
+      forceMode: command === "refresh today" || pipelineOptions.force === true,
+      persistEmptyBaseline: command === "collect" || command === "run daily" || command === "refresh today"
     });
     const app = runtime.app;
     const repo = runtime.repo;
@@ -902,7 +903,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      runtime = createRuntime(paths, env, { baselineDate: date, forceMode: true });
+      runtime = createRuntime(paths, env, { baselineDate: date, forceMode: true, persistEmptyBaseline: true });
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,

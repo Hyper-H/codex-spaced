@@ -2859,6 +2859,59 @@ test("run daily JSON fallback does not initialize the local-session baseline", a
   }
 });
 
+test("empty first local-session commands persist the start-from-now cutoff", async () => {
+  const date = "2026-04-10";
+  const cases: Array<{ name: string; argv: (workspace: string, dbPath: string, sessionsRoot: string, archivedRoot: string, outputDir: string) => string[] }> = [
+    {
+      name: "run-daily",
+      argv: (_workspace, dbPath, sessionsRoot, archivedRoot, outputDir) => [
+        "run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot
+      ]
+    },
+    {
+      name: "collect",
+      argv: (_workspace, dbPath, sessionsRoot, archivedRoot, outputDir) => [
+        "collect", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot
+      ]
+    },
+    {
+      name: "refresh-today",
+      argv: (_workspace, dbPath, sessionsRoot, archivedRoot, outputDir) => [
+        "refresh", "today", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot
+      ]
+    }
+  ];
+
+  for (const testCase of cases) {
+    const workspace = mkdtempSync(join(tmpdir(), `codex-local-empty-first-${testCase.name}-`));
+    const sessionsRoot = join(workspace, "sessions");
+    const archivedRoot = join(workspace, "archived_sessions");
+    const dbPath = join(workspace, "cache", "test.db");
+    const outputDir = join(workspace, "out");
+
+    try {
+      await withMockedNow(localWallClockIso(date, 12), async () => {
+        await executeCli(
+          testCase.argv(workspace, dbPath, sessionsRoot, archivedRoot, outputDir),
+          { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+        );
+      });
+
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+        assert.equal(repo.getLocalSessionBaseline()?.cutoffCreatedAt, localWallClockIso(date, 12));
+        assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }
+});
+
 test("malformed local-session run daily does not initialize the baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-failed-daily-baseline-"));
   const sessionsRoot = join(workspace, "sessions");

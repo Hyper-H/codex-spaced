@@ -2,6 +2,7 @@ import { AnkiAdapter, getAnkiConfigFromEnv } from "../adapters/anki/client.js";
 import { dirname, join, resolve } from "node:path";
 import { FileArtifactWriter } from "../adapters/artifacts/file-artifact-writer.js";
 import { createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
+import { discoverSessionFilesByDate } from "../adapters/codex-local-source/session-discovery.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { JsonThreadSource } from "../adapters/codex-source/fixture-thread-source.js";
 import { NotionAdapter, getNotionConfigFromEnv } from "../adapters/notion/client.js";
@@ -26,6 +27,7 @@ export interface RuntimeSourceOptions {
   allowHistory?: boolean;
   baselineDate?: string | null;
   forceMode?: boolean;
+  persistEmptyBaseline?: boolean;
 }
 
 function defaultCodexRoot(): string {
@@ -62,6 +64,18 @@ function shouldPersistFromLocalRecords(records: LocalSessionThreadRecord[]) {
   );
 }
 
+async function hasLocalSessionFilesByDate(paths: RuntimePaths, date: string) {
+  const files = await discoverSessionFilesByDate(
+    {
+      sessions: paths.sessionsRoot,
+      archived_sessions: paths.archivedSessionsRoot
+    },
+    date,
+    { includeUnstable: true }
+  );
+  return files.length > 0;
+}
+
 function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options: RuntimeSourceOptions = {}) {
   if (paths.useJsonInput) {
     return {
@@ -71,6 +85,7 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     };
   }
 
+  const hadLocalSessionBaseline = repo.getLocalSessionBaseline() !== null;
   const baseline = resolveLocalSessionBaseline(repo, options);
   const localSource = new LocalSessionThreadSource({
     sessionsRoot: paths.sessionsRoot,
@@ -173,16 +188,21 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
     };
   }
   let shouldPersistBaseline = false;
+  const shouldPersistEmptyFirstRun = async (date: string, recordsLength: number) =>
+    options.persistEmptyBaseline === true &&
+    recordsLength === 0 &&
+    !hadLocalSessionBaseline &&
+    !(await hasLocalSessionFilesByDate(paths, date));
   return {
     source: {
       collectRecordsByDate: async (date: string, limit?: number) => {
         const records = await localSource.collectRecordsByDate(date, limit);
-        shouldPersistBaseline = shouldPersistFromLocalRecords(records);
+        shouldPersistBaseline = shouldPersistFromLocalRecords(records) || await shouldPersistEmptyFirstRun(date, records.length);
         return records;
       },
       collectByDate: async (date: string, limit?: number) => {
         const threads = await localSource.collectByDate(date, limit);
-        shouldPersistBaseline = threads.some((thread) => thread.source === "codex-local-session");
+        shouldPersistBaseline = threads.some((thread) => thread.source === "codex-local-session") || await shouldPersistEmptyFirstRun(date, threads.length);
         return threads;
       }
     },
