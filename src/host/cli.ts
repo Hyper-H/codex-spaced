@@ -278,14 +278,14 @@ function help(): string {
 
 function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
-  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "getLocalSessionSetupAcknowledged">
+  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "getLocalSessionSetupAcknowledged" | "hasLearningData" | "hasLocalSessionImportData">
 ): boolean {
   if (useJsonInput) {
     return false;
   }
   const baseline = repo.getLocalSessionBaseline();
   if (baseline === null) {
-    return true;
+    return !repo.hasLearningData() || repo.hasLocalSessionImportData();
   }
   return !repo.getLocalSessionSetupAcknowledged();
 }
@@ -300,10 +300,13 @@ export function acknowledgeDashboardStartFromNow(
 
 function completeHistoryImportSetup(
   repo: RecallRepository,
-  dates: string[]
+  dates: string[],
+  acknowledgeSetup = true
 ): void {
   if (updateHistoryImportBaselineForDates(repo, dates) !== null) {
-    repo.setLocalSessionSetupAcknowledged(true);
+    if (acknowledgeSetup) {
+      repo.setLocalSessionSetupAcknowledged(true);
+    }
   }
 }
 
@@ -342,14 +345,14 @@ export async function importDashboardHistorySelection(
           assertSuccessfulAnkiSync(result.ankiSync, `dashboard import history ${selectedDate}`);
         } catch (error) {
           if (importedDates.length > 0) {
-            completeHistoryImportSetup(actionRuntime.repo, importedDates);
+            completeHistoryImportSetup(actionRuntime.repo, importedDates, !hasPartialRefresh);
           }
           throw error;
         }
       }
     }
     if (importedDates.length > 0) {
-      completeHistoryImportSetup(actionRuntime.repo, importedDates);
+      completeHistoryImportSetup(actionRuntime.repo, importedDates, !hasPartialRefresh);
     }
   } finally {
     actionRuntime.close();
@@ -863,7 +866,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
             assertSuccessfulAnkiSync(result.ankiSync, `import history ${historyDate}`);
           } catch (error) {
             if (importedDates.length > 0) {
-              completeHistoryImportSetup(repo, importedDates);
+              completeHistoryImportSetup(repo, importedDates, !hasPartialRefresh);
             }
             throw error;
           }
@@ -875,7 +878,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
         });
       }
       if (importedDates.length > 0) {
-        completeHistoryImportSetup(repo, importedDates);
+        completeHistoryImportSetup(repo, importedDates, !hasPartialRefresh);
       }
       return withDebug({
         from: from,

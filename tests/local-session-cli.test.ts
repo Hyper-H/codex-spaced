@@ -537,7 +537,7 @@ test("dashboard history import acknowledges onboarding after a successful import
   }
 });
 
-test("dashboard history import acknowledges completed dates even when another selected day is partial", async () => {
+test("dashboard history import persists completed dates without acknowledging when another selected day is partial", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-dashboard-history-partial-ack-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -581,7 +581,7 @@ test("dashboard history import acknowledges completed dates even when another se
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
       assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, completedDate);
       assert.equal(repo.listThreadsByDate(completedDate).length, 1);
     } finally {
@@ -638,7 +638,7 @@ test("dashboard today hides onboarding after a successful CLI run daily import",
   }
 });
 
-test("dashboard today shows onboarding when legacy learning data exists without a local-session baseline", async () => {
+test("dashboard today preserves legacy learning data view without a local-session baseline", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-migration-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -670,7 +670,7 @@ test("dashboard today shows onboarding when legacy learning data exists without 
       [
         line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
         line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "How should migration onboarding work?" } }),
-        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Show setup choices even when legacy data already exists." }] } })
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Keep the existing learning dashboard visible after upgrade." }] } })
       ].join("")
     );
 
@@ -679,10 +679,11 @@ test("dashboard today shows onboarding when legacy learning data exists without 
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { onboarding: { mode: string } | null; summary: { title: string } | null; snapshot_path: string };
 
-    assert.equal(result.onboarding?.mode, "local_session_onboarding");
+    assert.equal(result.onboarding, null);
     assert.equal(result.summary?.title, `Daily Learning Log - ${date}`);
     const html = await readFile(result.snapshot_path, "utf8");
-    assert.match(html, /Codex Recall Setup/);
+    assert.match(html, /Codex Recall Today/);
+    assert.doesNotMatch(html, /Codex Recall Setup/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -920,6 +921,16 @@ test("future-dated first runs clamp the initial local-session baseline to today"
 
   try {
     await withMockedNow(`${today}T12:00:00.000Z`, async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        futureDate,
+        "rollout-2026-04-11T09-00-00-019cecd5-ae16-7113-98d3-add9f999future.jsonl",
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999future" } }),
+          line({ type: "event_msg", timestamp: "2026-04-11T09:00:00.000Z", payload: { type: "user_message", message: "future local session should clamp baseline" } })
+        ].join("")
+      );
+
       await executeCli(
         ["collect", "--date", futureDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
         { ...process.env, ANKI_CONNECT_DISABLED: "1" }
@@ -2201,7 +2212,7 @@ test("import local does not clear the same-day cutoff when no local sessions are
   }
 });
 
-test("import history acknowledges completed dates even when another selected day is partial", async () => {
+test("import history persists completed dates without acknowledging when another selected day is partial", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-partial-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2245,7 +2256,7 @@ test("import history acknowledges completed dates even when another selected day
     const db = openDatabase(dbPath);
     try {
       const repo = new SqliteRepository(db);
-      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
       assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, "2026-04-08");
       assert.equal(repo.listThreadsByDate("2026-04-08").length, 1);
     } finally {
@@ -2477,6 +2488,48 @@ test("failed local-session run daily does not initialize the baseline", async ()
   }
 });
 
+test("placeholder-only local-session run daily does not initialize the baseline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-placeholder-daily-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-10";
+
+  try {
+    await withMockedNow(`${date}T12:00:00.000Z`, async () => {
+      const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
+      await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+      await writeFile(
+        join(dirPath, `rollout-${date}T13-00-00-019cecd5-ae16-7113-98d3-add9f999unstable.jsonl`),
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999unstable" } }),
+          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "unstable local session should not lock in the first cutoff" } })
+        ].join(""),
+        "utf8"
+      );
+
+      const result = await executeCli(
+        ["run", "daily", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      ) as { partial_refresh: boolean; remaining_thread_count: number };
+
+      assert.equal(result.partial_refresh, true);
+      assert.equal(result.remaining_thread_count, 1);
+    });
+
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline(), null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("collect persists the first local-session cutoff on a fresh database", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-collect-baseline-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -2577,7 +2630,7 @@ test("failed refresh today after a successful local import still persists the cu
     }]);
     db.close();
 
-    await writeStableSessionFile(
+    const sessionPath = await writeStableSessionFile(
       sessionsRoot,
       date,
       `rollout-${date}T23-59-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl`,
@@ -2586,6 +2639,8 @@ test("failed refresh today after a successful local import still persists the cu
         line({ type: "event_msg", timestamp: `${date}T23:59:00.000Z`, payload: { type: "user_message", message: "successful local import before sync failure" } })
       ].join("")
     );
+    const stableBeforeRefresh = new Date(`${date}T11:57:00.000Z`);
+    await utimes(sessionPath, stableBeforeRefresh, stableBeforeRefresh);
 
     globalThis.fetch = async (_url, init) => {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { action: string };

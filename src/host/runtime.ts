@@ -167,10 +167,24 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
       shouldPersistLocalSessionBaseline: () => shouldPersistBaseline
     };
   }
+  let shouldPersistBaseline = false;
+  const shouldPersistFromLocalRecords = (records: LocalSessionThreadRecord[]) =>
+    records.some((record) => record.thread.source === "codex-local-session");
   return {
-    source: localSource,
+    source: {
+      collectRecordsByDate: async (date: string, limit?: number) => {
+        const records = await localSource.collectRecordsByDate(date, limit);
+        shouldPersistBaseline = shouldPersistFromLocalRecords(records);
+        return records;
+      },
+      collectByDate: async (date: string, limit?: number) => {
+        const threads = await localSource.collectByDate(date, limit);
+        shouldPersistBaseline = threads.some((thread) => thread.source === "codex-local-session");
+        return threads;
+      }
+    },
     localSessionBaseline: baseline,
-    shouldPersistLocalSessionBaseline: () => true
+    shouldPersistLocalSessionBaseline: () => shouldPersistBaseline
   };
 }
 
