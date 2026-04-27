@@ -690,11 +690,12 @@ test("dashboard today preserves legacy learning data view without a local-sessio
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { onboarding: { mode: string } | null; summary: { title: string } | null; snapshot_path: string };
 
-    assert.equal(result.onboarding, null);
+    assert.equal(result.onboarding?.mode, "local_session_onboarding");
     assert.equal(result.summary?.title, `Daily Learning Log - ${date}`);
     const html = await readFile(result.snapshot_path, "utf8");
     assert.match(html, /Codex Recall Today/);
-    assert.doesNotMatch(html, /Codex Recall Setup/);
+    assert.match(html, /Local Session Setup/);
+    assert.match(html, /Daily Learning Log - 2026-04-08/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
-import { copyFile, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import {
   DailySummary,
   LocalSessionBaseline,
@@ -39,16 +40,21 @@ type PreviewLocalSessionDayResult = {
   estimatedCards: number;
 };
 
+function sqlStringLiteral(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
 async function clonePreviewDatabase(sourceDbPath: string, targetDbPath: string): Promise<void> {
   if (!existsSync(sourceDbPath)) {
     return;
   }
-  await copyFile(sourceDbPath, targetDbPath);
-  for (const suffix of ["-wal", "-shm"]) {
-    const sourceSidecar = `${sourceDbPath}${suffix}`;
-    if (existsSync(sourceSidecar)) {
-      await copyFile(sourceSidecar, `${targetDbPath}${suffix}`);
-    }
+  await mkdir(dirname(targetDbPath), { recursive: true });
+  const source = new DatabaseSync(sourceDbPath, { readOnly: true });
+  try {
+    source.exec("PRAGMA busy_timeout = 5000");
+    source.exec(`VACUUM INTO ${sqlStringLiteral(targetDbPath)}`);
+  } finally {
+    source.close();
   }
 }
 

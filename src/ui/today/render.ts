@@ -20,9 +20,56 @@ function renderList(items: string[]): string {
   return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
 }
 
+function renderOnboardingPanel(
+  onboarding: NonNullable<TodayDashboardData["onboarding"]>,
+  interactiveOnboarding: boolean
+): string {
+  const selectedDates = new Set(onboarding.selectedDates);
+  const selectedValue = escapeHtml(onboarding.selectedDates.join(","));
+  const previewMarkup = onboarding.preview
+    ? `<p class="muted">Selected preview: ${onboarding.preview.totalThreads} thread(s), ${onboarding.preview.totalEstimatedCards} estimated card(s).</p>`
+    : `<p class="muted">Select one or more recent days to preview a history import.</p>`;
+  const historyControls = onboarding.historyDays.length === 0
+    ? `<p class="empty">No stable history days are available yet.</p>`
+    : `<form method="GET" action="/" class="selection-form">
+        <div class="card-grid">${onboarding.historyDays.slice(0, 7).map((day) => `
+          <label class="card selectable">
+            <input type="checkbox" name="selected" value="${escapeHtml(day.date)}" ${selectedDates.has(day.date) ? "checked" : ""} />
+            <p class="eyebrow">${escapeHtml(day.date)}</p>
+            <h3>${day.threadCount} thread(s)</h3>
+            <p>Estimated learnings: ${day.estimatedLearningPoints}</p>
+            <p>Estimated cards: ${day.estimatedCards}</p>
+          </label>
+        `).join("")}</div>
+        <button type="submit">Preview selected history</button>
+      </form>`;
+
+  return `<div class="panel">
+    <h2>Local Session Setup</h2>
+    <p>This workspace has existing learning data, but local-session setup has not been completed yet.</p>
+    <p class="muted">Detected sessions: ${onboarding.sessionsDetected ? "yes" : "no"} · archived: ${onboarding.archivedSessionsDetected ? "yes" : "no"} · Anki: ${onboarding.ankiAvailable ? "available" : "not detected"}</p>
+    ${interactiveOnboarding
+      ? `<div class="toolbar">
+          <form method="POST" action="/actions/start-from-now"><button type="submit">Start from now</button></form>
+          <form method="POST" action="/actions/refresh-today"><button type="submit">Refresh today</button></form>
+          <form method="POST" action="/actions/import-history">
+            <input type="hidden" name="selected" value="${selectedValue}" />
+            <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
+          </form>
+        </div>
+        ${previewMarkup}
+        ${historyControls}`
+      : `<div class="toolbar">
+          <code>${escapeHtml(onboarding.historyImportCommand)}</code>
+          <code>${escapeHtml(onboarding.refreshTodayCommand)}</code>
+          <code>${escapeHtml(onboarding.dashboardServeCommand)}</code>
+        </div>`}
+  </div>`;
+}
+
 export function renderTodayDashboardPage(data: TodayDashboardData, options: DashboardRenderOptions = {}): string {
   const interactiveOnboarding = options.interactiveOnboarding !== false;
-  if (data.onboarding) {
+  if (data.onboarding && !data.summary && data.newCards.length === 0) {
     const onboarding = data.onboarding;
     const selectedDates = new Set(onboarding.selectedDates);
     const daysMarkup = onboarding.historyDays.length === 0
@@ -173,6 +220,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
   }
 
   const summary = data.summary;
+  const onboardingPanelMarkup = data.onboarding ? renderOnboardingPanel(data.onboarding, interactiveOnboarding) : "";
   const newCardsMarkup = data.newCards.length === 0
     ? `<p class="empty">No new cards captured today.</p>`
     : `<div class="card-grid">${data.newCards.map((card) => `
@@ -311,6 +359,7 @@ export function renderTodayDashboardPage(data: TodayDashboardData, options: Dash
         </div>
       </section>
       <section class="layout">
+        ${onboardingPanelMarkup}
         <div class="panel">
           <h2>Today&apos;s Learning Summary</h2>
           ${summary ? `
