@@ -25,7 +25,6 @@ function renderOnboardingPanel(
   interactiveOnboarding: boolean
 ): string {
   const selectedDates = new Set(onboarding.selectedDates);
-  const selectedValue = escapeHtml(onboarding.selectedDates.join(","));
   const previewMarkup = onboarding.preview
     ? `<p class="muted">Selected preview: ${onboarding.preview.totalThreads} thread(s), ${onboarding.preview.totalEstimatedCards} estimated card(s).</p>`
     : `<p class="muted">Select one or more recent days to preview a history import.</p>`;
@@ -41,7 +40,10 @@ function renderOnboardingPanel(
             <p>Estimated cards: ${day.estimatedCards}</p>
           </label>
         `).join("")}</div>
-        <button type="submit">Preview selected history</button>
+        <div class="toolbar" style="margin-top:16px;">
+          <button type="submit">Preview selected history</button>
+          <button type="submit" formaction="/actions/import-history" formmethod="POST">Import selected history</button>
+        </div>
       </form>`;
 
   return `<div class="panel">
@@ -52,10 +54,6 @@ function renderOnboardingPanel(
       ? `<div class="toolbar">
           <form method="POST" action="/actions/start-from-now"><button type="submit">Start from now</button></form>
           <form method="POST" action="/actions/refresh-today"><button type="submit">Refresh today</button></form>
-          <form method="POST" action="/actions/import-history">
-            <input type="hidden" name="selected" value="${selectedValue}" />
-            <button type="submit" ${onboarding.selectedDates.length === 0 ? "disabled" : ""}>Import selected history</button>
-          </form>
         </div>
         ${previewMarkup}
         ${historyControls}`

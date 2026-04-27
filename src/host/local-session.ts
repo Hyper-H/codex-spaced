@@ -336,6 +336,13 @@ export async function buildLocalSessionOnboardingData(
   let sessionsDetected = false;
   let archivedSessionsDetected = false;
   const historyDays: LocalSessionEstimateDay[] = [];
+  const estimationSource = new LocalSessionThreadSource({
+    sessionsRoot: paths.sessionsRoot,
+    archivedSessionsRoot: paths.archivedSessionsRoot,
+    allowHistory: true,
+    loadKnownStatesByDate: (date) => repo.listLocalSessionImportStatesByDate(date),
+    loadCachedThreadsByDate: (date) => repo.listThreadsByDate(date)
+  });
   const candidateDates = [...new Set([
     ...listDateDirectories(paths.sessionsRoot),
     ...listDateDirectories(paths.archivedSessionsRoot)
@@ -358,13 +365,15 @@ export async function buildLocalSessionOnboardingData(
       archivedSessionsDetected = true;
     }
     try {
-      const preview = await previewLocalSessionDay(paths, date, { allowHistory: true });
-      if (preview.threadsCollected > 0) {
+      const threadCount = (await estimationSource.collectRecordsByDate(date))
+        .filter((record) => record.thread.source === "codex-local-session" && record.isCachedReuse !== true)
+        .length;
+      if (threadCount > 0) {
         historyDays.push({
           date,
-          threadCount: preview.threadsCollected,
-          estimatedLearningPoints: preview.estimatedLearningPoints,
-          estimatedCards: preview.estimatedCards
+          threadCount,
+          estimatedLearningPoints: threadCount,
+          estimatedCards: threadCount
         });
         if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
           break;

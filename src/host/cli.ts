@@ -1,4 +1,4 @@
-import { Card, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
+import { Card, DailyRunResult, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
 import {
   serializeCard,
@@ -308,6 +308,13 @@ function completeHistoryImportSetup(
       repo.setLocalSessionSetupAcknowledged(true);
     }
   }
+}
+
+function isCompletedLocalSessionImport(repo: RecallRepository, date: string, result: DailyRunResult): boolean {
+  return !result.partialRefresh && (
+    result.threadsCollected > 0 ||
+    repo.listLocalSessionImportStatesByDate(date).length > 0
+  );
 }
 
 export async function importDashboardHistorySelection(
@@ -814,7 +821,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "import local") {
       stage = "import local";
       const result = await app.runDaily(pipelineOptions);
-      if (!result.partialRefresh && result.threadsCollected > 0) {
+      if (isCompletedLocalSessionImport(repo, date, result)) {
         updateHistoryImportBaseline(repo, date, date);
         repo.setLocalSessionSetupAcknowledged(true);
       }
@@ -858,7 +865,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
           date: historyDate
         });
         hasPartialRefresh = hasPartialRefresh || Boolean(result.partialRefresh);
-        if (!result.partialRefresh && result.threadsCollected > 0) {
+        if (isCompletedLocalSessionImport(repo, historyDate, result)) {
           importedDates.push(historyDate);
         }
         if (result.ankiSync) {

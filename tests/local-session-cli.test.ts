@@ -756,6 +756,8 @@ test("dashboard today preserves legacy learning data view without a local-sessio
       generatedAt: `${date}T00:00:00.000Z`
     });
     assert.match(interactiveHtml, /value="2026-04-01"/);
+    assert.match(interactiveHtml, /formaction="\/actions\/import-history" formmethod="POST"/);
+    assert.doesNotMatch(interactiveHtml, /<input type="hidden" name="selected"/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
@@ -2315,6 +2317,49 @@ test("import local does not advance the baseline when the day is only partially 
   }
 });
 
+test("import local completes setup when the day was already collected", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-noop-setup-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999noop1.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999noop1" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "collect first" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Learned:\n- A no-op import can still complete setup when import state already exists." }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["collect", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+    const result = await executeCli(
+      ["import", "local", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { threads_collected: number; partial_refresh: boolean };
+
+    assert.equal(result.threads_collected, 0);
+    assert.equal(result.partial_refresh, false);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("import local does not clear the same-day cutoff when no local sessions are imported", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-empty-import-cutoff-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -2400,6 +2445,49 @@ test("import history persists completed dates without acknowledging when another
       assert.equal(repo.getLocalSessionSetupAcknowledged(), false);
       assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, "2026-04-08");
       assert.equal(repo.listThreadsByDate("2026-04-08").length, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("import history completes setup when the selected day was already collected", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-history-noop-setup-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999noop2.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999noop2" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "collect before history import" } }),
+        line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Learned:\n- History import should complete setup for already-imported dates." }] } })
+      ].join("")
+    );
+
+    await executeCli(
+      ["collect", "--date", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    );
+    const result = await executeCli(
+      ["import", "history", "--from", date, "--to", date, "--db", dbPath, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { days: Array<{ threads_collected: number; partial_refresh: boolean }> };
+
+    assert.equal(result.days[0]?.threads_collected, 0);
+    assert.equal(result.days[0]?.partial_refresh, false);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, date);
+      assert.equal(repo.getLocalSessionSetupAcknowledged(), true);
     } finally {
       db.close();
     }
