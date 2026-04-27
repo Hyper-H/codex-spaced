@@ -763,6 +763,51 @@ test("dashboard today preserves legacy learning data view without a local-sessio
   }
 });
 
+test("dashboard onboarding keeps due reviews visible when no summary exists", () => {
+  const date = "2026-04-08";
+  const html = renderTodayDashboardPage({
+    date,
+    summary: null,
+    newCards: [],
+    reminder: {
+      date,
+      dueCount: 1,
+      topics: ["migration"],
+      dueCards: [{
+        noteId: "note-1",
+        cardId: "card-1",
+        deckName: "Codex Recall",
+        due: 1,
+        question: "What is due today?",
+        answer: "A review card remains actionable.",
+        tags: ["codex"]
+      }],
+      openInAnkiUrl: "anki://x-callback-url/browse",
+      generatedAt: `${date}T00:00:00.000Z`
+    },
+    onboarding: {
+      mode: "local_session_onboarding",
+      baseline: null,
+      sessionsDetected: true,
+      archivedSessionsDetected: false,
+      ankiAvailable: true,
+      historyDays: [],
+      selectedDates: [],
+      preview: null,
+      startFromNowDate: date,
+      historyImportCommand: "npm run cli -- import history",
+      refreshTodayCommand: "npm run cli -- refresh today",
+      dashboardServeCommand: "npm run cli -- dashboard today --serve"
+    },
+    generatedAt: `${date}T00:00:00.000Z`
+  });
+
+  assert.match(html, /Codex Recall Today/);
+  assert.match(html, /Local Session Setup/);
+  assert.match(html, /Due Reviews/);
+  assert.match(html, /What is due today\?/);
+});
+
 test("run daily preserves legacy imported threads without initializing the first local-session cutoff", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-migration-run-daily-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1084,7 +1129,7 @@ test("future-dated history date updates clamp the baseline to today", async () =
   }
 });
 
-test("dashboard onboarding omits days that only have unstable local sessions", async () => {
+test("dashboard onboarding detects live sessions without offering unstable days", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1110,7 +1155,7 @@ test("dashboard onboarding omits days that only have unstable local sessions", a
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { onboarding: { history_days: Array<unknown>; sessions_detected: boolean } | null };
 
-    assert.equal(result.onboarding?.sessions_detected, false);
+    assert.equal(result.onboarding?.sessions_detected, true);
     assert.equal(result.onboarding?.history_days.length, 0);
   } finally {
     await rm(workspace, { recursive: true, force: true });

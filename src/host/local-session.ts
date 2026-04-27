@@ -353,7 +353,8 @@ export async function buildLocalSessionOnboardingData(
         sessions: paths.sessionsRoot,
         archived_sessions: paths.archivedSessionsRoot
       },
-      date
+      date,
+      { includeUnstable: true }
     );
     if (files.length === 0) {
       continue;

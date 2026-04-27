@@ -67,7 +67,7 @@ function renderOnboardingPanel(
 
 export function renderTodayDashboardPage(data: TodayDashboardData, options: DashboardRenderOptions = {}): string {
   const interactiveOnboarding = options.interactiveOnboarding !== false;
-  if (data.onboarding && !data.summary && data.newCards.length === 0) {
+  if (data.onboarding && !data.summary && data.newCards.length === 0 && data.reminder.dueCount === 0) {
     const onboarding = data.onboarding;
     const selectedDates = new Set(onboarding.selectedDates);
     const daysMarkup = onboarding.historyDays.length === 0
