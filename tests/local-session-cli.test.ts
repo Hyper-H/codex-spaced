@@ -960,6 +960,67 @@ test("future-dated first runs clamp the initial local-session baseline to today"
   }
 });
 
+test("future-dated import local clamps the history baseline to today", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-future-history-baseline-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const today = "2026-04-10";
+  const futureDate = "2026-04-11";
+
+  try {
+    await withMockedNow(`${today}T12:00:00.000Z`, async () => {
+      await writeStableSessionFile(
+        sessionsRoot,
+        futureDate,
+        "rollout-2026-04-11T09-00-00-019cecd5-ae16-7113-98d3-add9f999future.jsonl",
+        [
+          line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999future" } }),
+          line({ type: "event_msg", timestamp: "2026-04-11T09:00:00.000Z", payload: { type: "user_message", message: "future import should clamp history baseline" } })
+        ].join("")
+      );
+
+      await executeCli(
+        ["import", "local", "--date", futureDate, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+        { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+      );
+
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, today);
+      } finally {
+        db.close();
+      }
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("future-dated history date updates clamp the baseline to today", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-future-history-dates-baseline-"));
+  const dbPath = join(workspace, "cache", "test.db");
+  const today = "2026-04-10";
+
+  try {
+    await withMockedNow(`${today}T12:00:00.000Z`, async () => {
+      const db = openDatabase(dbPath);
+      try {
+        const repo = new SqliteRepository(db);
+        const baseline = updateHistoryImportBaselineForDates(repo, ["2026-04-11"]);
+        assert.equal(baseline?.effectiveFrom, today);
+        assert.equal(repo.getLocalSessionBaseline()?.effectiveFrom, today);
+      } finally {
+        db.close();
+      }
+    });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding omits days that only have unstable local sessions", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-unstable-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -2104,7 +2165,7 @@ test("previewLocalSessionDay reports zero incremental estimates for previously i
   }
 });
 
-test("import local dry-run skips unchanged corrupted files without failing", async () => {
+test("import local preserves cached import state for unchanged corrupted files", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-import-dry-run-cached-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -2136,13 +2197,20 @@ test("import local dry-run skips unchanged corrupted files without failing", asy
     await utimes(sessionPath, new Date(originalStats.mtimeMs), new Date(originalStats.mtimeMs));
 
     const result = await executeCli(
-      ["import", "local", "--date", date, "--dry-run", "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      ["import", "local", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
       { ...process.env, ANKI_CONNECT_DISABLED: "1" }
     ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number };
 
     assert.equal(result.threads_collected, 0);
     assert.equal(result.partial_refresh, false);
     assert.equal(result.remaining_thread_count, 0);
+    const db = openDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      assert.equal(repo.listThreadsByDate(date).some((thread) => thread.threadId === "019cecd5-ae16-7113-98d3-add9f999a47a"), true);
+    } finally {
+      db.close();
+    }
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

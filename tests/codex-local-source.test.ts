@@ -839,6 +839,68 @@ test("LocalSessionThreadSource reuses cached threads when file metadata is uncha
   }
 });
 
+test("LocalSessionThreadSource reuses cached threads when unchanged metadata cannot be reread", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-corrupt-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const date = "2026-04-08";
+
+  try {
+    const filePath = await writeSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999a47a.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999a47a" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "cached before corruption" } })
+      ].join("")
+    );
+    const { stat } = await import("node:fs/promises");
+    const stats = await stat(filePath);
+    const { readSessionFile } = await import("../src/adapters/codex-local-source/session-reader.js");
+    const sessionFile = await readSessionFile(filePath);
+    await writeFile(filePath, "{ bad json }\n".padEnd(Number(stats.size), " "), "utf8");
+    await utimes(filePath, new Date(stats.mtimeMs), new Date(stats.mtimeMs));
+
+    const source = new LocalSessionThreadSource({
+      sessionsRoot,
+      knownStatesByPath: new Map([[
+        filePath,
+        {
+          sessionId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          rootKind: "sessions",
+          sessionPath: filePath,
+          date,
+          fileSize: stats.size,
+          fileMtimeMs: stats.mtimeMs,
+          contentHash: sessionFile.contentHash,
+          firstSeenAt: "2026-04-08T09:00:00.000Z",
+          lastSeenAt: "2026-04-08T09:00:00.000Z",
+          importedAt: "2026-04-08T09:00:00.000Z"
+        }
+      ]]),
+      cachedThreadsById: new Map([[
+        "019cecd5-ae16-7113-98d3-add9f999a47a",
+        {
+          threadId: "019cecd5-ae16-7113-98d3-add9f999a47a",
+          title: "Cached corrupt thread",
+          createdAt: "2026-04-08T09:00:00.000Z",
+          date,
+          source: "codex-local-session",
+          messages: [{ role: "user", content: "cached before corruption" }]
+        }
+      ]])
+    });
+
+    const records = await source.collectRecordsByDate(date);
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.thread.title, "Cached corrupt thread");
+    assert.equal(records[0]?.isCachedReuse, true);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("LocalSessionThreadSource ignores non-local cached rows when metadata is unchanged", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-cache-nonlocal-"));
   const sessionsRoot = join(workspace, "sessions");

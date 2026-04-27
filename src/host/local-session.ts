@@ -445,9 +445,11 @@ export function updateHistoryImportBaseline(
   if (existing && existing.effectiveFrom <= fromDate && !includesCutoffDate) {
     return existing;
   }
-  const effectiveFrom = existing && existing.effectiveFrom < fromDate
+  const earliestEffectiveFrom = existing && existing.effectiveFrom < fromDate
     ? existing.effectiveFrom
     : fromDate;
+  const today = localCalendarDate();
+  const effectiveFrom = earliestEffectiveFrom > today ? today : earliestEffectiveFrom;
   const baseline = createHistoryImportBaseline(
     effectiveFrom,
     nowIso(),
@@ -470,9 +472,11 @@ export function updateHistoryImportBaselineForDates(
   const earliestSelectedDate = normalizedDates[0]!;
   const cutoffDate = existing?.cutoffCreatedAt ? localCalendarDate(new Date(existing.cutoffCreatedAt)) : null;
   const preservesCutoff = cutoffDate !== null && !normalizedDates.includes(cutoffDate);
-  const effectiveFrom = existing && existing.effectiveFrom < earliestSelectedDate
+  const earliestEffectiveFrom = existing && existing.effectiveFrom < earliestSelectedDate
     ? existing.effectiveFrom
     : earliestSelectedDate;
+  const today = localCalendarDate();
+  const effectiveFrom = earliestEffectiveFrom > today ? today : earliestEffectiveFrom;
   const baseline = createHistoryImportBaseline(
     effectiveFrom,
     nowIso(),
