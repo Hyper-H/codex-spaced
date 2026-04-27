@@ -12,6 +12,7 @@ import {
   nowIso
 } from "../core/domain.js";
 import { ArtifactWriter, LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
+import { generateCards } from "../core/cards.js";
 import { previewDailyPipeline, runDailyPipeline } from "../core/pipeline.js";
 import { discoverSessionFilesByDate } from "../adapters/codex-local-source/session-discovery.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
@@ -369,11 +370,15 @@ export async function buildLocalSessionOnboardingData(
       const preview = await previewDailyPipeline(estimationSource, { date });
       const threadCount = preview.threads.length;
       if (threadCount > 0) {
+        const estimatedLearningPoints = preview.extractions.reduce(
+          (total, extraction) => total + extraction.learnedPoints.length,
+          0
+        );
         historyDays.push({
           date,
           threadCount,
-          estimatedLearningPoints: preview.extractions.length,
-          estimatedCards: preview.cards.length
+          estimatedLearningPoints,
+          estimatedCards: generateCards(preview.extractions).length
         });
         if (Number.isFinite(historyWindowDays) && historyDays.length >= historyWindowDays) {
           break;

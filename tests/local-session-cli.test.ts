@@ -1376,6 +1376,59 @@ test("dashboard onboarding day estimates use preview card counts", async () => {
   }
 });
 
+test("dashboard onboarding estimates learned points and cards for partial stable days", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-partial-preview-cards-"));
+  const sessionsRoot = join(workspace, "sessions");
+  const archivedRoot = join(workspace, "archived_sessions");
+  const dbPath = join(workspace, "cache", "test.db");
+  const outputDir = join(workspace, "out");
+  const date = "2026-04-08";
+
+  try {
+    await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-00-019cecd5-ae16-7113-98d3-add9f999card.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999card" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:00.000Z", payload: { type: "user_message", message: "Why estimate from preview extractions?" } }),
+        line({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "assistant",
+            content: [{
+              type: "output_text",
+              text: "Resolution: Estimate onboarding rows from stable preview extractions even when another local session is still being written.\nLearned:\n- Stable extracted sessions should still contribute learned point estimates during a partial day.\n- Card estimates should use generated review cards from the stable preview extraction.\nReview:\nQ: Why should partial onboarding estimates use stable preview extractions?\nA: Because unstable placeholders should defer only their own import, not hide cards from sessions already safe to parse.\nTags: onboarding, partial"
+            }]
+          }
+        })
+      ].join("")
+    );
+    const unstablePath = await writeStableSessionFile(
+      sessionsRoot,
+      date,
+      "rollout-2026-04-08T09-00-01-019cecd5-ae16-7113-98d3-add9f999wait.jsonl",
+      [
+        line({ type: "session_meta", payload: { id: "019cecd5-ae16-7113-98d3-add9f999wait" } }),
+        line({ type: "event_msg", timestamp: "2026-04-08T09:00:01.000Z", payload: { type: "user_message", message: "still writing" } })
+      ].join("")
+    );
+    await utimes(unstablePath, new Date(), new Date());
+
+    const result = await executeCli(
+      ["dashboard", "today", "--date", date, "--db", dbPath, "--output-dir", outputDir, "--sessions-root", sessionsRoot, "--archived-sessions-root", archivedRoot],
+      { ...process.env, ANKI_CONNECT_DISABLED: "1" }
+    ) as { onboarding: { history_days: Array<{ thread_count: number; estimated_learning_points: number; estimated_cards: number }> } | null };
+
+    assert.equal(result.onboarding?.history_days[0]?.thread_count, 1);
+    assert.equal(result.onboarding?.history_days[0]?.estimated_learning_points, 2);
+    assert.equal(result.onboarding?.history_days[0]?.estimated_cards, 1);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("dashboard onboarding skips corrupted history days instead of failing the page", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-onboarding-corrupt-day-"));
   const sessionsRoot = join(workspace, "sessions");
@@ -1813,7 +1866,7 @@ test("refresh today force-refresh prefers the local copy when legacy and local r
   }
 });
 
-test("refresh today keeps a real migrated thread when the local copy is deferred", async () => {
+test("refresh today keeps a same-id local placeholder when the migrated copy is deferred", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "codex-local-refresh-placeholder-"));
   const sessionsRoot = join(workspace, "sessions");
   const archivedRoot = join(workspace, "archived_sessions");
@@ -1842,10 +1895,10 @@ test("refresh today keeps a real migrated thread when the local copy is deferred
       const dirPath = join(sessionsRoot, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
       await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
       await writeFile(
-        join(dirPath, `rollout-${date}T13-00-00-${threadId}.jsonl`),
+        join(dirPath, `rollout-${date}T23-00-00-${threadId}.jsonl`),
         [
           line({ type: "session_meta", payload: { id: threadId } }),
-          line({ type: "event_msg", timestamp: `${date}T13:00:00.000Z`, payload: { type: "user_message", message: "placeholder should win" } })
+          line({ type: "event_msg", timestamp: `${date}T23:00:00.000Z`, payload: { type: "user_message", message: "placeholder should win" } })
         ].join(""),
         "utf8"
       );
@@ -1855,9 +1908,9 @@ test("refresh today keeps a real migrated thread when the local copy is deferred
         { ...process.env, ANKI_CONNECT_DISABLED: "1" }
       ) as { threads_collected: number; partial_refresh: boolean; remaining_thread_count: number; summary: unknown };
 
-      assert.equal(result.threads_collected, 1);
-      assert.equal(result.partial_refresh, false);
-      assert.equal(result.remaining_thread_count, 0);
+      assert.equal(result.threads_collected, 0);
+      assert.equal(result.partial_refresh, true);
+      assert.equal(result.remaining_thread_count, 1);
     });
   } finally {
     await rm(workspace, { recursive: true, force: true });
