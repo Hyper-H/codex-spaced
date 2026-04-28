@@ -5,35 +5,33 @@
 ![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-local--first-003B57?logo=sqlite&logoColor=white)
-![Review Model](https://img.shields.io/badge/Review-Anki--first-7A3E9D)
-![Status](https://img.shields.io/badge/Status-MVP%20in%20progress-EA580C)
+![Review](https://img.shields.io/badge/Review-Anki--first-7A3E9D)
+![Status](https://img.shields.io/badge/Status-MVP-EA580C)
 
-Turn Codex conversations into structured learning assets, sync high-value cards to Anki, and surface daily learning and review through a lightweight dashboard.
+Turn Codex conversations into durable learning assets: daily summaries, deduped knowledge cards, Anki review material, and a lightweight Today dashboard.
 
-`codex-spaced` is a local-first learning pipeline for developers who use Codex to solve real problems and want those sessions to become durable knowledge instead of disposable chat history.
+`codex-spaced` is a local-first pipeline for developers who use Codex to solve real problems and want those sessions to become long-term knowledge instead of disposable chat history.
 
-<a id="quick-links"></a>
+## Table of Contents
 
-## Quick Links
-
-- [Overview](#overview)
-- [Why This Exists](#why-this-exists)
-- [Workflow](#workflow)
-- [Core Features](#core-features)
+- [What It Does](#what-it-does)
+- [How It Works](#how-it-works)
 - [Who It Is For](#who-it-is-for)
-- [Current Product Model](#current-product-model)
-- [Tech Stack](#tech-stack)
-- [Quick Start](#quick-start)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Fastest First Run](#fastest-first-run)
+- [First-Time Local Session Onboarding](#first-time-local-session-onboarding)
+- [Daily Workflow](#daily-workflow)
 - [Command Reference](#command-reference)
-- [Automation](#automation)
+- [Configuration](#configuration)
 - [Project Structure](#project-structure)
-- [Design Principles](#design-principles)
+- [Development](#development)
+- [Troubleshooting](#troubleshooting)
 - [Status](#status)
 - [Documentation](#documentation)
+- [License](#license)
 
-<a id="overview"></a>
-
-## Overview
+## What It Does
 
 Instead of treating AI conversations as throwaway transcripts, this project turns them into:
 
@@ -44,184 +42,172 @@ Instead of treating AI conversations as throwaway transcripts, this project turn
   - what did I learn today?
   - what new knowledge was captured?
   - what should I review next?
-- optional daily publishing to Notion
+- optional Notion publishing for summaries and cards
 
-This repository is opinionated in a few important ways:
+The current product model is intentionally opinionated:
 
 - `Anki` is the primary review engine
-- `Notion` is an optional publishing and output layer
-- the project owns extraction, card generation, syncing, and the daily dashboard
+- `Notion` is optional and acts as a publishing layer
+- `SQLite` is the local operational source of truth
+- the project owns collection, extraction, card generation, sync, and dashboard rendering
 
-<a id="why-this-exists"></a>
-
-## Why This Exists
-
-When you use Codex heavily, you often:
-
-- solve real bugs
-- learn new concepts
-- understand architecture by doing
-- forget the details a few days later
-
-`codex-spaced` exists to close that gap.
-
-It captures learning from actual work, not from artificial flashcard sessions, and turns Codex threads into reusable, reviewable knowledge.
-
-<a id="workflow"></a>
-
-## Workflow
+## How It Works
 
 ```mermaid
 flowchart LR
-    A["Codex Threads"] --> B["Collect"]
-    B --> C["Extract Learning"]
-    C --> D["Generate Cards"]
+    A["Codex sessions"] --> B["Collect"]
+    B --> C["Extract learning"]
+    C --> D["Generate cards"]
     D --> E["Sync to Anki"]
-    E --> F["Review Remind"]
-    E --> G["Today Dashboard"]
-    C --> H["Daily Summary"]
+    E --> F["Review remind"]
+    E --> G["Today dashboard"]
+    C --> H["Daily summary"]
     H --> G
-    H --> I["Optional Notion Sync"]
+    H --> I["Optional Notion sync"]
     D --> I
 ```
 
-<a id="core-features"></a>
+Default input sources are local Codex session folders:
 
-## Core Features
+- `~/.codex/sessions`
+- `~/.codex/archived_sessions`
 
-- Local-first pipeline built on `TypeScript + Node.js + SQLite`
-- Date-based incremental thread collection
-- Structured learning extraction from Codex thread exports
-- High-quality, deduped knowledge card generation
-- `AnkiConnect` sync with persistent local mapping and retry-safe sync state
-- Anki-driven review reminder flow
-- A `Today` dashboard for daily learning and review visibility
-- Optional Notion publishing for daily summaries and touched cards
-- Testable without a live Anki session by using fixtures and mock transport
-
-<a id="who-it-is-for"></a>
+Manual JSON input is still supported through `--input` for fixtures, debugging, and fallback workflows.
 
 ## Who It Is For
 
-This project is especially useful for:
+This project is a strong fit for:
 
 - developers who use Codex every day
-- people who want AI-assisted work to become long-term knowledge
+- people who want AI-assisted work to become durable knowledge
 - Anki users who already trust spaced repetition
-- builders who want a local-first learning workflow with optional Notion publishing
+- builders who prefer a local-first workflow with optional publishing to Notion
 
-<a id="current-product-model"></a>
-
-## Current Product Model
-
-### Primary System
-
-- Codex is the source of learning conversations
-- SQLite is the local operational source of truth
-- Anki is the primary review engine
-
-### Secondary System
-
-- Notion is optional
-- It is used as a daily learning output, not as the main review path
-
-### Dashboard
-
-- The dashboard is a visibility layer, not a replacement for Anki review
-- The main page is `Today`
-- It shows:
-  - summary of the day
-  - touched and new cards
-  - due review summary
-  - a handoff link back to Anki
-
-<a id="tech-stack"></a>
-
-## Tech Stack
-
-- `TypeScript`
-- `Node.js`
-- `SQLite`
-- `AnkiConnect`
-- optional `Notion API`
-
-<a id="quick-start"></a>
-
-## Quick Start
-
-### Requirements
+## Requirements
 
 - `Node.js >= 24`
-- `Anki + AnkiConnect` for the full sync workflow
-- local Codex session files under `~/.codex/sessions`
+- local Codex session files in `~/.codex/sessions`
+- `Anki + AnkiConnect` for the full primary workflow
+- optional Notion credentials for publishing
 
-### 1. Install dependencies
+## Installation
+
+Clone the repository, install Node.js, then install project dependencies:
 
 ```powershell
+git clone https://github.com/Hyper-H/codex-spaced.git
+cd codex-spaced
 npm install
 ```
 
-### 2. Install and open Anki
+If you want the full Anki-backed workflow, also make sure:
 
-To use the full primary workflow, you need:
+- Anki is installed
+- the AnkiConnect add-on is installed and enabled
+- Anki is running locally
 
-- `Anki` installed
-- `AnkiConnect` installed and enabled
-- Anki running locally
+Default Anki assumptions:
 
-Default runtime assumptions:
-
-- AnkiConnect URL: `http://127.0.0.1:8765`
+- Base URL: `http://127.0.0.1:8765`
 - Deck: `Codex Recall`
 - Note type: `Codex Recall Basic`
 
-### 3. Prepare a Codex thread export
+## Fastest First Run
 
-The default product path now reads local Codex session files from:
-
-```text
-~/.codex/sessions
-~/.codex/archived_sessions
-```
-
-You do not need to prepare a manual JSON export for the normal workflow.
-
-Manual JSON input is still supported for debug, fixtures, and fallback mode via `--input`.
-
-### 4. Run the main daily pipeline
-
-```powershell
-npm run cli -- run daily --date 2026-04-03
-```
-
-This command:
-
-1. collects threads
-2. extracts learning
-3. generates cards
-4. syncs cards to Anki
-
-### 5. Local-only preview mode
-
-If you want to test the pipeline without a running Anki instance:
+If you want the safest possible first run without touching Anki:
 
 ```powershell
 $env:ANKI_CONNECT_DISABLED = "1"
-npm run cli -- run daily --date 2026-04-03 --dry-run --debug
+npm run cli -- run daily --date 2026-04-28 --dry-run --debug
 ```
 
-This is useful for:
+This is the best first step for:
 
-- checking extraction quality
-- previewing cards
-- validating summary output
-- testing dashboard generation locally
+- verifying that local session discovery works
+- previewing extraction quality
+- previewing cards and summary output
+- confirming output paths and database wiring
 
-<a id="command-reference"></a>
+If everything looks good, run the real daily pipeline:
+
+```powershell
+npm run cli -- run daily --date 2026-04-28
+```
+
+That command runs:
+
+1. thread collection
+2. learning extraction
+3. card generation
+4. Anki sync
+
+## First-Time Local Session Onboarding
+
+If your workspace already has Codex sessions and this project has not been initialized for them yet, the recommended entrypoint is the interactive dashboard:
+
+```powershell
+npm run cli -- dashboard today --date 2026-04-28 --serve
+```
+
+The onboarding flow offers three main actions:
+
+- `Start from now`
+  - begin tracking from the current cutoff without importing older local history
+- `Refresh today`
+  - import today's stable local sessions
+- `Import selected history`
+  - backfill selected historical days directly from the dashboard
+
+CLI equivalents:
+
+```powershell
+npm run cli -- import local --date 2026-04-28
+npm run cli -- import history --from 2026-04-01 --to 2026-04-27 --dry-run
+npm run cli -- import history --from 2026-04-01 --to 2026-04-27
+npm run cli -- refresh today
+```
+
+Recommended onboarding sequence:
+
+1. Start with `dashboard today --serve`
+2. Use `Import selected history` if you want to backfill older days
+3. Use `Start from now` if you want to ignore old local history and begin from the present
+4. Use `Refresh today` to ingest stable same-day sessions after setup
+
+## Daily Workflow
+
+Typical ongoing usage looks like this:
+
+1. Run the daily pipeline:
+
+```powershell
+npm run cli -- run daily --date 2026-04-28
+```
+
+2. Inspect the current learning state:
+
+```powershell
+npm run cli -- dashboard today --date 2026-04-28 --serve
+```
+
+3. Generate a review reminder for the next study block:
+
+```powershell
+npm run cli -- review remind --date 2026-04-29
+```
+
+4. Optionally publish summaries and cards to Notion:
+
+```powershell
+$env:NOTION_API_KEY = "your_notion_token"
+$env:NOTION_DAILY_DB_ID = "your_daily_db_id"
+$env:NOTION_CARDS_DB_ID = "your_cards_db_id"
+npm run cli -- notion sync --date 2026-04-28
+```
 
 ## Command Reference
 
-### Main Commands
+### Core commands
 
 ```powershell
 npm run cli -- collect --date YYYY-MM-DD --input <path>
@@ -239,7 +225,7 @@ npm run cli -- import history --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
 npm run cli -- refresh today
 ```
 
-### Useful Flags
+### Useful flags
 
 - `--dry-run`
 - `--debug`
@@ -248,86 +234,65 @@ npm run cli -- refresh today
 - `--db <path>`
 - `--output-dir <path>`
 - `--input <path>`
+- `--sessions-root <path>`
+- `--archived-sessions-root <path>`
 
 ### Examples
 
-Generate a review reminder:
+Create a review reminder:
 
 ```powershell
-npm run cli -- review remind --date 2026-04-04
+npm run cli -- review remind --date 2026-04-29
 ```
 
-Generate a local dashboard snapshot:
+Generate a static dashboard snapshot:
 
 ```powershell
-npm run dashboard:today -- --date 2026-04-04 --db .\data\cache\codex-recall.db --output-dir .\data
+npm run dashboard:today -- --date 2026-04-28 --db .\data\cache\codex-recall.db --output-dir .\data
 ```
 
-Start the interactive local dashboard server:
+Run the full daily pipeline without talking to Anki:
 
 ```powershell
-npm run cli -- dashboard today --date 2026-04-04 --serve
+$env:ANKI_CONNECT_DISABLED = "1"
+npm run cli -- run daily --date 2026-04-28 --debug
 ```
 
-Import one local day explicitly:
+Use fixture JSON instead of live local sessions:
 
 ```powershell
-npm run cli -- import local --date 2026-04-04
+npm run cli -- run daily --date 2026-04-28 --input .\data\fixtures\codex-export-2026-04-28.json
 ```
 
-Preview a local history import:
+## Configuration
 
-```powershell
-npm run cli -- import history --from 2026-04-01 --to 2026-04-07 --dry-run
-```
+### Important environment variables
 
-Refresh stable sessions from today:
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `ANKI_CONNECT_DISABLED` | Disable live Anki integration when set to `1` | unset |
+| `ANKI_CONNECT_BASE_URL` | AnkiConnect base URL | `http://127.0.0.1:8765` |
+| `ANKI_DECK_NAME` | Target Anki deck | `Codex Recall` |
+| `ANKI_MODEL_NAME` | Target Anki note type | `Codex Recall Basic` |
+| `NOTION_API_KEY` | Notion integration token | unset |
+| `NOTION_DAILY_DB_ID` | Notion database for daily summaries | unset |
+| `NOTION_CARDS_DB_ID` | Notion database for cards | unset |
 
-```powershell
-npm run cli -- refresh today
-```
+### Default local paths
 
-Optional Notion publishing:
+Unless overridden with CLI flags, the runtime uses:
 
-```powershell
-$env:NOTION_API_KEY = "your_notion_token"
-$env:NOTION_DAILY_DB_ID = "your_daily_db_id"
-$env:NOTION_CARDS_DB_ID = "your_cards_db_id"
-npm run cli -- notion sync --date 2026-04-04
-```
+- session input: `~/.codex/sessions`
+- archived session input: `~/.codex/archived_sessions`
+- SQLite database: `data/cache/codex-recall.db`
+- artifacts and dashboard output: `data/`
 
-Custom Anki config:
+### Automation output
 
-```powershell
-$env:ANKI_CONNECT_BASE_URL = "http://127.0.0.1:8765"
-$env:ANKI_DECK_NAME = "My Deck"
-$env:ANKI_MODEL_NAME = "My Note Type"
-npm run cli -- anki sync --date 2026-04-04
-```
+Automation scripts write JSON results to:
 
-JSON fallback for fixtures/debug:
-
-```powershell
-npm run cli -- run daily --date 2026-04-03 --input .\data\fixtures\codex-export-2026-04-03.json
-```
-
-<a id="automation"></a>
-
-## Automation
-
-Evening daily run:
-
-```powershell
-npm run automation:daily -- 2026-04-04
-```
-
-Morning review reminder:
-
-```powershell
-npm run automation:review -- 2026-04-05
-```
-
-<a id="project-structure"></a>
+- `data/automation/evening-daily-YYYY-MM-DD.json`
+- `data/automation/morning-review-YYYY-MM-DD.json`
 
 ## Project Structure
 
@@ -342,46 +307,94 @@ docs/           Plans and technical design documents
 data/           Fixtures, cache, and generated local artifacts
 ```
 
-### Architecture Notes
+Architecture notes:
 
-`core` owns extraction logic, card quality rules, dedupe rules, and pipeline orchestration.
+- `core` owns extraction logic, dedupe rules, and pipeline orchestration
+- `adapters` own Codex import, persistence, Anki sync, and optional Notion sync
+- `host` owns CLI contracts, runtime wiring, automations, and dashboard entrypoints
+- `ui` owns Today dashboard presentation
 
-`adapters` own thread import, SQLite persistence, Anki sync, and optional Notion publishing.
+## Development
 
-`host` owns CLI contracts, runtime wiring, automation entrypoints, and dashboard entrypoints.
+Useful scripts:
 
-`ui` owns presentation for the `Today` dashboard.
+```powershell
+npm install
+npm run check
+npm test
+npm run cli -- run daily --date 2026-04-28 --dry-run --debug
+```
 
-<a id="design-principles"></a>
+Recommended developer loop:
 
-## Design Principles
+1. disable Anki when iterating locally
+2. use `--dry-run --debug` first
+3. run `npm run check`
+4. run `npm test` before merging or pushing release-worthy changes
 
-- Local-first by default
-- Thin host, thick core
-- Anki-first review model
-- Notion as optional publishing, not the main path
-- Testability without a live desktop dependency
-- Stable command contracts for automation
+## Troubleshooting
 
-<a id="status"></a>
+### `npm run cli` fails immediately
+
+Check:
+
+- you are inside the repository directory
+- `npm install` has already been run
+- your Node.js version is at least 24
+
+### Anki sync fails
+
+Check:
+
+- Anki is running
+- AnkiConnect is installed and enabled
+- the deck and note type exist
+- the note type contains the fields required by the project
+
+If you only want to test the pipeline, disable Anki temporarily:
+
+```powershell
+$env:ANKI_CONNECT_DISABLED = "1"
+```
+
+### No local sessions are detected
+
+Check:
+
+- `~/.codex/sessions` exists for your user
+- you are pointing to the right machine profile
+- you did not accidentally need `--sessions-root` / `--archived-sessions-root`
+
+### Dashboard keeps showing onboarding
+
+That usually means one of these is still true:
+
+- the workspace has not completed local-session setup
+- the selected history import was only partial
+- there are still stable history days available that have not been acknowledged through setup
+
+Use `dashboard today --serve` and complete either `Start from now`, `Refresh today`, or `Import selected history`.
 
 ## Status
 
-This repository is in active MVP development.
+This repository is in active MVP development, but the current version already supports:
 
-The current implementation already covers:
-
-- Anki-first daily workflow
-- reminder generation
-- dashboard generation
+- an Anki-first daily workflow
+- local Codex session onboarding and refresh
+- review reminder generation
+- Today dashboard rendering
 - optional Notion publishing
-- local test coverage for the main pipeline
-
-The project is still being refined through an implementation and review loop, so some contracts may continue to tighten as the MVP is finalized.
-
-<a id="documentation"></a>
+- broad local test coverage around import, onboarding, and refresh behavior
 
 ## Documentation
 
+- [Chinese README](./README.zh-CN.md)
 - [Anki Dashboard MVP Plan](./docs/anki-plan-v2.md)
 - [Technical Design v2](./docs/technical-design-v2.md)
+- [Local Session Import Plan](./docs/local-session-import-plan.md)
+
+## License
+
+No `LICENSE` file has been added yet.
+
+Until a license is published, treat this repository as source-available rather than openly licensed.
