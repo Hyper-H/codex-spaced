@@ -171,16 +171,8 @@ function createThreadSource(paths: RuntimePaths, repo: SqliteRepository, options
           const localThreads = await localSource.collectByDate(date, limit);
           shouldPersistBaseline = localThreads.some((thread) => thread.source === "codex-local-session");
           const merged = dedupeMergedThreads([...legacyThreads.map((thread) => ({ thread })), ...localThreads.map((thread) => ({ thread }))]).map((entry) => entry.thread);
-          const seen = new Set<string>();
           return merged
-            .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.threadId.localeCompare(right.threadId))
-            .filter((thread) => {
-              if (seen.has(thread.threadId)) {
-                return false;
-              }
-              seen.add(thread.threadId);
-              return true;
-            });
+            .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.threadId.localeCompare(right.threadId));
         }
       },
       localSessionBaseline: baseline,

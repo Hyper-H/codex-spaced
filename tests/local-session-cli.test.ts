@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync } from "node:fs";
-import { readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -28,7 +28,7 @@ function line(payload: unknown): string {
 
 async function writeStableSessionFile(root: string, date: string, name: string, contents: string) {
   const dirPath = join(root, date.slice(0, 4), date.slice(5, 7), date.slice(8, 10));
-  await import("node:fs/promises").then(({ mkdir }) => mkdir(dirPath, { recursive: true }));
+  await mkdir(dirPath, { recursive: true });
   const filePath = join(dirPath, name);
   await writeFile(filePath, contents, "utf8");
   const stableTime = new Date(Date.now() - 180_000);

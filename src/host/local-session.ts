@@ -11,22 +11,14 @@ import {
   assertValidDate,
   nowIso
 } from "../core/domain.js";
-import { ArtifactWriter, LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
+import { LocalSessionHistoryPreviewResult, RecallRepository } from "../core/contracts.js";
 import { generateCards } from "../core/cards.js";
-import { previewDailyPipeline, runDailyPipeline } from "../core/pipeline.js";
+import { previewDailyPipeline } from "../core/pipeline.js";
 import { discoverSessionFilesByDate } from "../adapters/codex-local-source/session-discovery.js";
 import { LocalSessionThreadSource } from "../adapters/codex-local-source/thread-source.js";
 import { createHistoryImportBaseline, createStartFromNowBaseline } from "../adapters/codex-local-source/import-state.js";
 import { createRuntime, RuntimePaths } from "./runtime.js";
 import { localCalendarDate } from "../core/time.js";
-import { openDatabase } from "../adapters/storage/sqlite/database.js";
-import { SqliteRepository } from "../adapters/storage/sqlite/repository.js";
-
-class NullWriter implements ArtifactWriter {
-  async write(): Promise<void> {
-    return;
-  }
-}
 
 export const DEFAULT_ONBOARDING_HISTORY_WINDOW_DAYS = 30;
 type PreviewLocalSessionDayResult = {
@@ -80,26 +72,6 @@ export function enumerateDates(from: string, to: string): string[] {
   return dates;
 }
 
-function createLocalSessionSource(
-  paths: RuntimePaths,
-  baseline: LocalSessionBaseline | null,
-  allowHistory: boolean,
-  repo?: RecallRepository
-) {
-  return new LocalSessionThreadSource({
-    sessionsRoot: paths.sessionsRoot,
-    archivedSessionsRoot: paths.archivedSessionsRoot,
-    baseline,
-    allowHistory,
-    ...(repo
-      ? {
-          loadKnownStatesByDate: (date: string) => repo.listLocalSessionImportStatesByDate(date),
-          loadCachedThreadsByDate: (date: string) => repo.listThreadsByDate(date)
-        }
-      : {})
-  });
-}
-
 function quoteArg(value: string): string {
   return JSON.stringify(value);
 }
@@ -130,15 +102,6 @@ function snapshotEntitiesById<T>(items: T[], selectId: (item: T) => string): Map
 
 function changedEntities<T>(before: Map<string, string>, after: T[], selectId: (item: T) => string): T[] {
   return after.filter((item) => before.get(selectId(item)) !== JSON.stringify(item));
-}
-
-function toEstimateDay(date: string, preview: Awaited<ReturnType<typeof previewDailyPipeline>>): LocalSessionEstimateDay {
-  return {
-    date,
-    threadCount: preview.threads.length,
-    estimatedLearningPoints: preview.extractions.reduce((total, extraction) => total + extraction.learnedPoints.length, 0),
-    estimatedCards: preview.cards.length
-  };
 }
 
 export async function previewLocalSessionHistory(
@@ -282,49 +245,6 @@ function listDateDirectories(rootPath: string): string[] {
   }
 
   return [...results].sort().reverse();
-}
-
-async function listImportableDates(paths: RuntimePaths, maxDays = Number.POSITIVE_INFINITY): Promise<{
-  dates: string[];
-  sessionsDetected: boolean;
-  archivedSessionsDetected: boolean;
-}> {
-  const candidateDates = [...new Set([
-    ...listDateDirectories(paths.sessionsRoot),
-    ...listDateDirectories(paths.archivedSessionsRoot)
-  ])].sort().reverse();
-  const acceptedDates: string[] = [];
-  let sessionsDetected = false;
-  let archivedSessionsDetected = false;
-
-  for (const date of candidateDates) {
-    const files = await discoverSessionFilesByDate(
-      {
-        sessions: paths.sessionsRoot,
-        archived_sessions: paths.archivedSessionsRoot
-      },
-      date
-    );
-    if (files.length === 0) {
-      continue;
-    }
-    if (files.some((file) => file.rootKind === "sessions")) {
-      sessionsDetected = true;
-    }
-    if (files.some((file) => file.rootKind === "archived_sessions")) {
-      archivedSessionsDetected = true;
-    }
-    acceptedDates.push(date);
-    if (Number.isFinite(maxDays) && acceptedDates.length >= maxDays) {
-      break;
-    }
-  }
-
-  return {
-    dates: acceptedDates,
-    sessionsDetected,
-    archivedSessionsDetected
-  };
 }
 
 export async function buildLocalSessionOnboardingData(

@@ -1,5 +1,6 @@
 import { Card, DailyRunResult, DailySummary, assertValidDate, nowIso } from "../core/domain.js";
 import { createRuntime, defaultPaths } from "./runtime.js";
+import type { RuntimeSourceOptions } from "./runtime.js";
 import {
   serializeCard,
   serializeDailyRun,
@@ -69,6 +70,14 @@ const COMMAND_POSITIONAL_LENGTH: Record<string, number> = {
   "import history": 2,
   "refresh today": 2
 };
+
+function shouldPersistEmptyBaselineForCommand(command: string): boolean {
+  return command === "collect" || command === "run daily" || command === "refresh today";
+}
+
+function refreshTodayRuntimeOptions(date: string): RuntimeSourceOptions {
+  return { baselineDate: date, forceMode: true, persistEmptyBaseline: true };
+}
 
 function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -278,7 +287,7 @@ function help(): string {
 
 function shouldRenderLocalSessionOnboarding(
   useJsonInput: boolean,
-  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "getLocalSessionSetupAcknowledged" | "hasLearningData" | "hasLocalSessionImportData">
+  repo: Pick<RecallRepository, "getLocalSessionBaseline" | "getLocalSessionSetupAcknowledged">
 ): boolean {
   if (useJsonInput) {
     return false;
@@ -368,7 +377,7 @@ export async function refreshDashboardTodaySelection(
   env: NodeJS.ProcessEnv,
   date = localCalendarDate()
 ) {
-  const actionRuntime = createRuntime(paths, env, { baselineDate: date, forceMode: true, persistEmptyBaseline: true });
+  const actionRuntime = createRuntime(paths, env, refreshTodayRuntimeOptions(date));
   try {
     const result = await actionRuntime.app.runDaily({
       date,
@@ -598,7 +607,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
       allowHistory: isHistoryCommand || command === "import local",
       baselineDate: date,
       forceMode: command === "refresh today" || pipelineOptions.force === true,
-      persistEmptyBaseline: command === "collect" || command === "run daily" || command === "refresh today"
+      persistEmptyBaseline: shouldPersistEmptyBaselineForCommand(command)
     });
     const app = runtime.app;
     const repo = runtime.repo;
@@ -903,7 +912,7 @@ export async function executeCli(argv: string[], env: NodeJS.ProcessEnv = proces
     if (command === "refresh today") {
       stage = "refresh today";
       runtime.close();
-      runtime = createRuntime(paths, env, { baselineDate: date, forceMode: true, persistEmptyBaseline: true });
+      runtime = createRuntime(paths, env, refreshTodayRuntimeOptions(date));
       const result = await runtime.app.runDaily({
         ...pipelineOptions,
         date,
